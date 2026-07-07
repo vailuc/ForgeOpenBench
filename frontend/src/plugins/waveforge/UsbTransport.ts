@@ -19,6 +19,8 @@ export interface IUsbTransport {
   readonly effectiveSampleRate?: number;
   /** Actual sample width the transport will use (may differ from configured width). */
   readonly effectiveWidth?: 8 | 16;
+  /** Channel labels the transport provides (e.g. for mock pattern decoder auto-detect). */
+  readonly effectiveChannelLabels?: string[];
 }
 
 export class UsbTransport implements IUsbTransport {

@@ -23,6 +23,9 @@ export class MockUsbTransport implements IUsbTransport {
 
   get effectiveSampleRate(): number { return this._effectiveRate; }
   get effectiveWidth(): 8 | 16 { return this._effectiveWidth; }
+  get effectiveChannelLabels(): string[] {
+    return ["UART_TX", "I2C_SCL", "I2C_SDA", "SPI_MOSI", "SPI_MISO", "SPI_SCK", "SPI_CS"];
+  }
 
   async configure(cfg: UsbConfig): Promise<void> {
     this.config = cfg;
@@ -38,7 +41,7 @@ export class MockUsbTransport implements IUsbTransport {
     const rate = this._effectiveRate;
     const bps = 1; // always 8-bit
     const width = 8;
-    const durationS = 10;
+    const durationS = 1;
     const totalSamples = rate * durationS;
     const chunkSamples = Math.max(1, Math.floor(rate * 0.05)); // 50 ms = 50k samples
 

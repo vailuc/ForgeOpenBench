@@ -419,12 +419,13 @@ export function WaveformLaView(props: Props) {
       const effectiveRate = transport.effectiveSampleRate ?? sampleRate;
       const effectiveWidth = transport.effectiveWidth ?? width;
       const effectiveBps = effectiveWidth === 16 ? 2 : 1;
+      const effectiveLabels = transport.effectiveChannelLabels ?? channels.map(c => c.label);
       const id = await historyRef.current.createCapture({
         sampleRate: effectiveRate,
         width: effectiveWidth,
         source: "live",
         importedAt: new Date().toISOString(),
-        channelLabels: channels.map(c => c.label),
+        channelLabels: effectiveLabels,
         chunkSize: 100_000,
         bps: effectiveBps,
         retentionBytes,
@@ -438,8 +439,8 @@ export function WaveformLaView(props: Props) {
       setZoomSamples(Math.min(Math.floor(effectiveRate * 0.2), 200_000));
       setPanSample(0);
       liveOverviewStrideRef.current = Math.max(1, Math.floor(effectiveRate / 2000));
-      // Pre-allocate overview buffer: 10s * 2000 overview-samples/s * bps
-      const overviewTotalBytes = 10 * 2000 * effectiveBps;
+      // Pre-allocate overview buffer: 1s * 2000 overview-samples/s * bps
+      const overviewTotalBytes = 1 * 2000 * effectiveBps;
       liveOverviewRef.current = new Uint8Array(overviewTotalBytes);
       liveOverviewWriteRef.current = 0;
       // Pre-allocate tail buffer at max size
@@ -449,6 +450,13 @@ export function WaveformLaView(props: Props) {
       liveTailStartRef.current = 0;
       const meta = await historyRef.current.getMeta(id);
       if (meta) setCaptureMeta(meta);
+      // Apply transport channel labels so UI and decoders match the pattern.
+      if (transport.effectiveChannelLabels) {
+        handleChannelsChange(channels.map(ch => ({
+          ...ch,
+          label: transport.effectiveChannelLabels?.[ch.id] ?? ch.label,
+        })));
+      }
 
       dataOffRef.current = transport.onData((chunk) => {
         if (chunk.mode !== "la" || !liveCaptureIdRef.current) return;
@@ -511,7 +519,7 @@ export function WaveformLaView(props: Props) {
             samples: bytes,
             source: "live",
             importedAt: new Date().toISOString(),
-            channelLabels: channels.map(c => c.label),
+            channelLabels: effectiveLabels,
           });
         }
 
