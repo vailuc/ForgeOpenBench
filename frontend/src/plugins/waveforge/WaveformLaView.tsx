@@ -409,14 +409,16 @@ export function WaveformLaView(props: Props) {
     try {
       await transport.configure({ mode: "la", sample_rate_hz: sampleRate, sample_width: width });
       const effectiveRate = transport.effectiveSampleRate ?? sampleRate;
+      const effectiveWidth = transport.effectiveWidth ?? width;
+      const effectiveBps = effectiveWidth === 16 ? 2 : 1;
       const id = await historyRef.current.createCapture({
         sampleRate: effectiveRate,
-        width,
+        width: effectiveWidth,
         source: "live",
         importedAt: new Date().toISOString(),
         channelLabels: channels.map(c => c.label),
         chunkSize: 100_000,
-        bps: width === 16 ? 2 : 1,
+        bps: effectiveBps,
         retentionBytes,
       });
       liveCaptureIdRef.current = id;
@@ -447,7 +449,7 @@ export function WaveformLaView(props: Props) {
 
         // Incrementally downsample for the live overview bar.
         const stride = liveOverviewStrideRef.current;
-        const bpsLocal = width === 16 ? 2 : 1;
+        const bpsLocal = effectiveBps;
         const nOverview = Math.ceil(chunkSamples / stride);
         const downsampled = new Uint8Array(nOverview * bpsLocal);
         for (let i = 0, j = 0; i < chunkSamples && j < nOverview; i += stride, j++) {
@@ -494,27 +496,25 @@ export function WaveformLaView(props: Props) {
           }
         }
 
+        // Set probe from first chunk data directly — no IDB read needed.
+        if (isFirstChunk) {
+          setProbeCapture({
+            sampleRate: effectiveRate,
+            width: effectiveWidth,
+            samples: bytes,
+            source: "live",
+            importedAt: new Date().toISOString(),
+            channelLabels: channels.map(c => c.label),
+          });
+        }
+
         lastWriteRef.current = lastWriteRef.current.then(async () => {
           await historyRef.current.appendChunk(captureId, bytes);
-          if (isFirstChunk) {
-            // Load probe after first chunk to auto-configure decoder channel/baud settings.
-            try {
-              const probeSamples = await historyRef.current.getProbe(captureId);
-              setProbeCapture({
-                sampleRate: effectiveRate,
-                width,
-                samples: probeSamples,
-                source: "live",
-                importedAt: new Date().toISOString(),
-                channelLabels: channels.map(c => c.label),
-              });
-            } catch (e) { console.error("[WaveformLaView] live probe failed", e); }
-          }
           if (acquireModeRef.current === "single-armed") {
             const result: LaAcquireResult = handleLaAcquireMode({
               mode: "single-armed",
               samples: bytes,
-              width,
+              width: effectiveWidth,
               trigger,
               totalSamples: liveTotalSamplesRef.current,
               armedAtSample: singleArmedAtRef.current,

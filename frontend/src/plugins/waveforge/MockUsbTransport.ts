@@ -8,9 +8,9 @@ import { generateLaTestPattern } from "./laDecoders";
  * throttled cadence, so WaveformLaView behaves exactly as if data were arriving
  * from the USB bridge.
  *
- * The protocol burst (~2k samples of UART/I2C/SPI) is generated once and
- * tiled continuously to fill every chunk, so the waveform and decoders
- * always have live protocol data to display.
+ * Uses 8-bit width at 1 MHz to match the Pattern button exactly.
+ * The full 1-second pattern is generated once and streamed in 50ms chunks;
+ * after the pattern data ends, the remaining chunks are idle zeros.
  */
 export class MockUsbTransport implements IUsbTransport {
   private dataHandlers = new Set<(chunk: UsbDataChunk) => void>();
@@ -19,12 +19,16 @@ export class MockUsbTransport implements IUsbTransport {
   private timer: ReturnType<typeof setInterval> | null = null;
   private config: UsbConfig | null = null;
   private _effectiveRate = 0;
+  private _effectiveWidth: 8 | 16 = 8;
 
   get effectiveSampleRate(): number { return this._effectiveRate; }
+  get effectiveWidth(): 8 | 16 { return this._effectiveWidth; }
 
   async configure(cfg: UsbConfig): Promise<void> {
     this.config = cfg;
-    this._effectiveRate = Math.min(cfg.sample_rate_hz, 2_000_000);
+    // Always use 8-bit at 1 MHz to match the Pattern button.
+    this._effectiveRate = 1_000_000;
+    this._effectiveWidth = 8;
   }
 
   async start(): Promise<void> {
@@ -32,29 +36,15 @@ export class MockUsbTransport implements IUsbTransport {
     this.running = true;
 
     const rate = this._effectiveRate;
-    const bps = this.config.sample_width === 16 ? 2 : 1;
-    const width = this.config.sample_width === 16 ? 16 : 8;
+    const bps = 1; // always 8-bit
+    const width = 8;
     const durationS = 10;
     const totalSamples = rate * durationS;
-    const chunkSamples = Math.max(1, Math.floor(rate * 0.05)); // 50 ms chunk
+    const chunkSamples = Math.max(1, Math.floor(rate * 0.05)); // 50 ms = 50k samples
 
-    // Generate one protocol burst — all UART/I2C/SPI data fits in ~2k samples.
-    // generateLaTestPattern always produces 1-byte-per-sample data.
-    const burstDurationS = 0.01; // 10ms
-    const { samples: burstRaw, dataEndSample } = generateLaTestPattern(rate, burstDurationS);
-    const burstLen = Math.min(dataEndSample, burstRaw.length); // sample count
-
-    // Expand to 2 bytes per sample (little-endian) when width is 16-bit.
-    const burstBytes: Uint8Array = bps === 2
-      ? (() => {
-          const expanded = new Uint8Array(burstLen * 2);
-          for (let i = 0; i < burstLen; i++) {
-            expanded[i * 2] = burstRaw[i];
-            expanded[i * 2 + 1] = 0;
-          }
-          return expanded;
-        })()
-      : burstRaw.subarray(0, burstLen);
+    // Generate the full 1-second pattern once — same as Pattern button.
+    const { samples: patternSamples } = generateLaTestPattern(rate, 1);
+    const patternByteLen = patternSamples.length; // 1M bytes (1s at 1MHz)
 
     let emitted = 0;
 
@@ -69,11 +59,11 @@ export class MockUsbTransport implements IUsbTransport {
       const nSamples = endSample - startSample;
       const data = new Uint8Array(nSamples * bps);
 
-      // Tile the burst continuously to fill the entire chunk with protocol data.
-      const burstByteLen = burstBytes.length;
-      for (let off = 0; off < data.length; off += burstByteLen) {
-        const copyLen = Math.min(burstByteLen, data.length - off);
-        data.set(burstBytes.subarray(0, copyLen), off);
+      // Copy pattern data for the first 1 second, then idle zeros.
+      if (startSample < patternByteLen) {
+        const srcStart = startSample;
+        const srcEnd = Math.min(endSample, patternByteLen);
+        data.set(patternSamples.subarray(srcStart, srcEnd), 0);
       }
 
       emitted = endSample;

@@ -17,6 +17,8 @@ export interface IUsbTransport {
   onStopped(handler: () => void): () => void;
   /** Actual sample rate the transport will use (may differ from configured rate). */
   readonly effectiveSampleRate?: number;
+  /** Actual sample width the transport will use (may differ from configured width). */
+  readonly effectiveWidth?: 8 | 16;
 }
 
 export class UsbTransport implements IUsbTransport {
