@@ -34,6 +34,9 @@
   - `LaCaptureMeta` now carries `retentionBytes` (default 512 MB), `storedBytes`, and `trimmedBeforeSample`.
   - `LaHistoryBuffer` evicts oldest chunks after each flush when `storedBytes > retentionBytes`, keeping absolute indexing and clamping `getWindow` / pan to the retained range.
   - Added an Acquire panel in `WaveformLaView` to set the retention budget and show used bytes plus oldest-retained timestamp.
+- **WaveForge LA — software-only live smoke test**
+  - Added `MockUsbTransport` and a `Simulate` button in `WaveformLaView` so the live capture + retention path can be exercised without hardware.
+  - Refactored `UsbTransport` public live-capture API into `IUsbTransport` so both real and simulated transports share the same interface.
 
 ### Known Limitations
 - CAN decoder lacks bit destuffing — real captures cannot be fully decoded yet (issue #14).

@@ -9,7 +9,15 @@ const RECONNECT_BASE_MS = 500;
 const RECONNECT_MAX_MS  = 2_000;
 const CONNECT_WAIT_MS   = 15_000;
 
-export class UsbTransport {
+export interface IUsbTransport {
+  configure(cfg: UsbConfig): Promise<void>;
+  start(): Promise<void>;
+  stop(): Promise<void>;
+  onData(handler: UsbDataHandler): () => void;
+  onStopped(handler: () => void): () => void;
+}
+
+export class UsbTransport implements IUsbTransport {
   private ws: WebSocket | null = null;
   private listeners = new Set<UsbConnectionListener>();
   private dataHandlers = new Set<UsbDataHandler>();

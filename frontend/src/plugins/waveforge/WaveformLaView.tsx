@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef, useMemo, useEffect } from "react";
-import type { UsbTransport } from "./UsbTransport";
+import type { IUsbTransport } from "./UsbTransport";
+import { MockUsbTransport } from "./MockUsbTransport";
 import { WaveformLaLegacyView } from "./WaveformLaLegacyView";
 import { LaCanvas } from "./LaCanvas";
 import { LaOverview } from "./LaOverview";
@@ -17,7 +18,7 @@ import { downloadLaCapture } from "./laExport";
 import { LaHistoryBuffer, type LaCaptureMeta } from "./LaHistoryBuffer";
 
 interface Props {
-  transport: UsbTransport;
+  transport: IUsbTransport;
   isActive: boolean;
   connected: boolean;
 }
@@ -112,6 +113,8 @@ export function WaveformLaView(props: Props) {
   const [probeCapture, setProbeCapture] = useState<LaCapture | null>(null);
 
   // Live capture bookkeeping
+  const activeTransportRef = useRef<IUsbTransport>(props.transport);
+  const simTransportRef = useRef<IUsbTransport>(new MockUsbTransport());
   const liveCaptureIdRef = useRef<string | null>(null);
   const dataOffRef = useRef<(() => void) | null>(null);
   const stoppedOffRef = useRef<(() => void) | null>(null);
@@ -336,7 +339,7 @@ export function WaveformLaView(props: Props) {
     stoppedOffRef.current?.();
     stoppedOffRef.current = null;
     followTailRef.current = false;
-    try { await props.transport.stop(); } catch { /* already stopped */ }
+    try { await activeTransportRef.current.stop(); } catch { /* already stopped */ }
     const id = liveCaptureIdRef.current;
     if (id) {
       await lastWriteRef.current.catch(() => {});
@@ -346,18 +349,19 @@ export function WaveformLaView(props: Props) {
       liveCaptureIdRef.current = null;
     }
     setAcquireMode("stopped");
-  }, [props.transport]);
+  }, []);
 
-  const startLiveCapture = useCallback(async (mode: "running" | "single-armed") => {
-    if (!props.connected || isRunning) return;
+  const startLiveCapture = useCallback(async (mode: "running" | "single-armed", transport: IUsbTransport = props.transport) => {
+    if (isRunning) return;
     await handleStop();
+    activeTransportRef.current = transport;
     setAcquireMode(mode);
     followTailRef.current = true;
     liveTotalSamplesRef.current = 0;
     singleArmedAtRef.current = 0;
     lastWriteRef.current = Promise.resolve();
     try {
-      await props.transport.configure({ mode: "la", sample_rate_hz: sampleRate, sample_width: width });
+      await transport.configure({ mode: "la", sample_rate_hz: sampleRate, sample_width: width });
       const id = await historyRef.current.createCapture({
         sampleRate,
         width,
@@ -373,7 +377,7 @@ export function WaveformLaView(props: Props) {
       const meta = await historyRef.current.getMeta(id);
       if (meta) setCaptureMeta(meta);
 
-      dataOffRef.current = props.transport.onData((chunk) => {
+      dataOffRef.current = transport.onData((chunk) => {
         if (chunk.mode !== "la" || !liveCaptureIdRef.current) return;
         const bytes = chunk.data?.length
           ? chunk.data
@@ -401,16 +405,17 @@ export function WaveformLaView(props: Props) {
           }
         }).catch(e => console.error("[WaveformLaView] chunk write failed", e));
       });
-      stoppedOffRef.current = props.transport.onStopped(() => { void handleStop(); });
-      await props.transport.start();
+      stoppedOffRef.current = transport.onStopped(() => { void handleStop(); });
+      await transport.start();
     } catch (e) {
       console.error("[WaveformLaView] start failed", e);
       await handleStop();
     }
-  }, [props.connected, props.transport, sampleRate, width, trigger, channels, isRunning, handleStop, retentionBytes]);
+  }, [props.transport, sampleRate, width, trigger, channels, isRunning, handleStop, retentionBytes]);
 
   const handleRun = useCallback(() => startLiveCapture("running"), [startLiveCapture]);
   const handleSingle = useCallback(() => startLiveCapture("single-armed"), [startLiveCapture]);
+  const handleSimulate = useCallback(() => startLiveCapture("running", simTransportRef.current), [startLiveCapture]);
 
   // While running, poll capture meta and follow the live tail.
   useEffect(() => {
@@ -742,6 +747,13 @@ export function WaveformLaView(props: Props) {
           className="px-3 py-1 rounded font-bold bg-fob-orange hover:bg-fob-orange/80 disabled:bg-fob-surface disabled:text-fob-text-dim"
         >
           Single
+        </button>
+        <button
+          onClick={handleSimulate}
+          disabled={isRunning}
+          className="px-3 py-1 rounded font-bold bg-fob-blue hover:bg-fob-blue/80 disabled:bg-fob-surface disabled:text-fob-text-dim"
+        >
+          Simulate
         </button>
         <span className="text-fob-text-dim">{acquireMode}</span>
         {captureMeta && (
