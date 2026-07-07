@@ -358,6 +358,9 @@ export function WaveformLaView(props: Props) {
       const meta = await historyRef.current.getMeta(id);
       if (meta) setCaptureMeta(meta);
       liveCaptureIdRef.current = null;
+      // Zoom out to show the full capture now that it's finished.
+      setZoomSamples(null);
+      setPanSample(0);
     }
     setAcquireMode("stopped");
   }, []);
@@ -385,11 +388,11 @@ export function WaveformLaView(props: Props) {
       });
       liveCaptureIdRef.current = id;
       setActiveCaptureId(id);
-      // Clear stale view and pick a live-friendly zoom (≈50 ms) so the tail is visible.
+      // Clear stale view and pick a live-friendly zoom (~1s) so protocol bursts are visible.
       fullCaptureRef.current = null;
       paddedBufferRef.current = null;
       setWindowedCapture(null);
-      setZoomSamples(Math.min(sampleRate * 0.05, 100_000));
+      setZoomSamples(Math.min(Math.floor(sampleRate * 1.0), 1_000_000));
       setPanSample(0);
       const meta = await historyRef.current.getMeta(id);
       if (meta) setCaptureMeta(meta);
@@ -402,9 +405,24 @@ export function WaveformLaView(props: Props) {
         if (bytes.length === 0) return;
         const chunkSamples = chunk.samples;
         const captureId = liveCaptureIdRef.current;
+        const isFirstChunk = liveTotalSamplesRef.current === 0;
         lastWriteRef.current = lastWriteRef.current.then(async () => {
           await historyRef.current.appendChunk(captureId, bytes);
           liveTotalSamplesRef.current += chunkSamples;
+          if (isFirstChunk) {
+            // Load probe after first chunk to auto-configure decoder channel/baud settings.
+            try {
+              const probeSamples = await historyRef.current.getProbe(captureId);
+              setProbeCapture({
+                sampleRate,
+                width,
+                samples: probeSamples,
+                source: "live",
+                importedAt: new Date().toISOString(),
+                channelLabels: channels.map(c => c.label),
+              });
+            } catch (e) { console.error("[WaveformLaView] live probe failed", e); }
+          }
           if (acquireModeRef.current === "single-armed") {
             const result: LaAcquireResult = handleLaAcquireMode({
               mode: "single-armed",
