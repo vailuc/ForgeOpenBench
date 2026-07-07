@@ -198,6 +198,11 @@ export function WaveformLaView(props: Props) {
         importedAt: captureMeta.importedAt,
         channelLabels: captureMeta.channelLabels,
       });
+    }).catch((e) => {
+      if (cancelled) return;
+      console.error("[WaveformLaView] getWindow failed", e);
+      setWindowedCapture(null);
+      paddedBufferRef.current = null;
     });
     return () => { cancelled = true; };
   }, [activeCaptureId, captureMeta, panSample, zoomSamples]);
@@ -219,6 +224,10 @@ export function WaveformLaView(props: Props) {
         importedAt: captureMeta.importedAt,
         channelLabels: captureMeta.channelLabels,
       });
+    }).catch((e) => {
+      if (cancelled) return;
+      console.error("[WaveformLaView] getProbe failed", e);
+      setProbeCapture(null);
     });
     return () => { cancelled = true; };
   }, [activeCaptureId, captureMeta]);
@@ -548,6 +557,8 @@ export function WaveformLaView(props: Props) {
     setProbeCapture(null);
     // Remove the previous capture from IndexedDB to prevent unbounded growth.
     const oldCaptureId = activeCaptureId;
+    setActiveCaptureId(null);
+    setCaptureMeta(null);
     if (oldCaptureId) {
       await historyRef.current.deleteCapture(oldCaptureId).catch(e => console.error("[import] delete old capture failed", e));
     }
@@ -654,6 +665,8 @@ export function WaveformLaView(props: Props) {
     setProbeCapture(null);
     // Remove the previous capture from IndexedDB to prevent unbounded growth.
     const oldCaptureId = activeCaptureId;
+    setActiveCaptureId(null);
+    setCaptureMeta(null);
     if (oldCaptureId) {
       await historyRef.current.deleteCapture(oldCaptureId).catch(e => console.error("[pattern] delete old capture failed", e));
     }
