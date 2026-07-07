@@ -85,6 +85,7 @@ export function WaveformLaView(props: Props) {
   const [channels, setChannels] = useState<LaChannel[]>(loadChannels);
   const [sampleRate, setSampleRate] = useState(12_000_000);
   const width: 8 | 16 = 16; // future: width selector
+  const [retentionBytes, setRetentionBytes] = useState(512 * 1024 * 1024); // 512 MB default
   const [acquireMode, setAcquireMode] = useState<LaAcquireMode>("stopped");
   const [showCursors, setShowCursors] = useState(false);
   const [cursorA, setCursorA] = useState<Cursor>({ sample: 0, dragging: false });
@@ -365,6 +366,7 @@ export function WaveformLaView(props: Props) {
         channelLabels: channels.map(c => c.label),
         chunkSize: 1_000_000,
         bps: width === 16 ? 2 : 1,
+        retentionBytes,
       });
       liveCaptureIdRef.current = id;
       setActiveCaptureId(id);
@@ -405,7 +407,7 @@ export function WaveformLaView(props: Props) {
       console.error("[WaveformLaView] start failed", e);
       await handleStop();
     }
-  }, [props.connected, props.transport, sampleRate, width, trigger, channels, isRunning, handleStop]);
+  }, [props.connected, props.transport, sampleRate, width, trigger, channels, isRunning, handleStop, retentionBytes]);
 
   const handleRun = useCallback(() => startLiveCapture("running"), [startLiveCapture]);
   const handleSingle = useCallback(() => startLiveCapture("single-armed"), [startLiveCapture]);
@@ -432,6 +434,12 @@ export function WaveformLaView(props: Props) {
     const timer = setInterval(tick, 200);
     return () => { cancelled = true; clearInterval(timer); };
   }, [isRunning, activeCaptureId, zoomSamples]);
+
+  // Clamp pan to the first retained sample so users cannot scroll into evicted history.
+  useEffect(() => {
+    const min = captureMeta?.trimmedBeforeSample ?? 0;
+    if (panSample < min) setPanSample(min);
+  }, [captureMeta?.trimmedBeforeSample, panSample]);
 
   // Stop capture when the view is hidden or unmounted.
   useEffect(() => {
@@ -903,6 +911,35 @@ export function WaveformLaView(props: Props) {
 
         {/* Right panel */}
         <div className="w-72 flex flex-col gap-2 shrink-0 overflow-y-auto text-[11px] px-1 py-1">
+          <CollapsibleSection title="Acquire">
+            <div className="flex flex-col gap-2 p-1">
+              <label className="flex flex-col gap-0.5">
+                <span className="text-fob-text-dim">Retention budget (MB)</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={4096}
+                  value={Math.round(retentionBytes / (1024 * 1024))}
+                  disabled={isRunning}
+                  onChange={(e) => {
+                    const mb = Math.max(1, Math.min(4096, parseInt(e.target.value, 10) || 0));
+                    setRetentionBytes(mb * 1024 * 1024);
+                  }}
+                  className="w-full px-1 py-0.5 rounded bg-fob-surface border border-fob-border text-fob-text disabled:opacity-50"
+                />
+              </label>
+              {captureMeta && (
+                <div className="text-fob-text-dim">
+                  <div>Used: {((captureMeta.storedBytes ?? 0) / (1024 * 1024)).toFixed(1)} MB</div>
+                  {captureMeta.trimmedBeforeSample ? (
+                    <div>Oldest retained: {(captureMeta.trimmedBeforeSample / captureMeta.sampleRate).toFixed(2)} s</div>
+                  ) : (
+                    <div>All data retained</div>
+                  )}
+                </div>
+              )}
+            </div>
+          </CollapsibleSection>
           <CollapsibleSection title="Channels">
             <ChannelsPanel channels={channels} onChange={handleChannelsChange} />
           </CollapsibleSection>

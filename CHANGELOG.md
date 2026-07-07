@@ -30,6 +30,10 @@
   - `WaveformLaView` Run/Single/Stop now drive the USB transport and stream LA data into `LaHistoryBuffer` via `appendChunk`.
   - Live viewport follows the capture tail while running; Stop unpins the view and the existing pan/zoom + `getWindow` path serves history.
   - Single mode triggers on the configured edge using `handleLaAcquireMode` and stops after trigger or timeout.
+- **WaveForge LA — retention ring / bounded DVR (PR A4)**
+  - `LaCaptureMeta` now carries `retentionBytes` (default 512 MB), `storedBytes`, and `trimmedBeforeSample`.
+  - `LaHistoryBuffer` evicts oldest chunks after each flush when `storedBytes > retentionBytes`, keeping absolute indexing and clamping `getWindow` / pan to the retained range.
+  - Added an Acquire panel in `WaveformLaView` to set the retention budget and show used bytes plus oldest-retained timestamp.
 
 ### Known Limitations
 - CAN decoder lacks bit destuffing — real captures cannot be fully decoded yet (issue #14).

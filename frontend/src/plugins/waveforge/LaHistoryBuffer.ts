@@ -64,6 +64,7 @@ export class LaHistoryBuffer {
     });
 
     const records = [];
+    let storedBytes = 0;
     for (let i = 0; i < chunkCount; i++) {
       const startSample = i * this.chunkSize;
       const endSample = Math.min((i + 1) * this.chunkSize, totalSamples);
@@ -72,6 +73,7 @@ export class LaHistoryBuffer {
       const chunkData = capture.samples.subarray(byteStart, byteEnd);
       // Store a copy — subarray is a view and may be invalidated
       const encoded = rleEncode(new Uint8Array(chunkData), bps as 1 | 2);
+      storedBytes += encoded.data.length;
       records.push({
         captureId,
         chunkIdx: i,
@@ -95,6 +97,7 @@ export class LaHistoryBuffer {
       chunkSize: this.chunkSize,
       chunkCount,
       bps,
+      storedBytes,
     });
 
     return captureId;
@@ -117,10 +120,13 @@ export class LaHistoryBuffer {
 
     const bps = meta.bps;
     const totalSamples = writer ? Math.max(meta.totalSamples, writer.totalSamples) : meta.totalSamples;
+    const trimmedBefore = meta.trimmedBeforeSample ?? 0;
 
     const padSamples = paddingFactor > 0 ? Math.floor(sampleCount * paddingFactor) : 0;
-    const paddedStart = Math.max(0, startSample - padSamples);
-    const paddedEnd = Math.min(startSample + sampleCount + padSamples, totalSamples);
+    const rawStart = Math.max(0, startSample - padSamples);
+    const rawEnd = Math.min(startSample + sampleCount + padSamples, totalSamples);
+    const paddedStart = Math.max(rawStart, trimmedBefore);
+    const paddedEnd = Math.max(rawEnd, trimmedBefore);
 
     if (paddedStart >= paddedEnd || paddedStart < 0) {
       return new Uint8Array(0);
@@ -256,6 +262,42 @@ export class LaHistoryBuffer {
 
   // ── internal ──
 
+  /** Enforce retention budget by deleting oldest chunks until storedBytes <= budget. */
+  private async _enforceRetention(captureId: string, budgetBytes?: number): Promise<void> {
+    if (!budgetBytes || budgetBytes <= 0) return;
+    const meta = await this.store.getMeta(captureId);
+    if (!meta || !meta.storedBytes) return;
+    if (meta.storedBytes <= budgetBytes) return;
+
+    const records = await this.store.getChunkRecordsForCapture(captureId);
+    records.sort((a, b) => a.chunkIdx - b.chunkIdx);
+
+    let storedBytes = meta.storedBytes;
+    const toDelete: number[] = [];
+    let lastDeletedIdx = -1;
+    for (const record of records) {
+      if (storedBytes <= budgetBytes) break;
+      toDelete.push(record.chunkIdx);
+      storedBytes -= record.data.length;
+      lastDeletedIdx = record.chunkIdx;
+    }
+    if (toDelete.length === 0) return;
+
+    await this.store.deleteChunks(captureId, toDelete);
+    for (const idx of toDelete) {
+      this.cache.delete(`${captureId}:${idx}`);
+    }
+    const trimmedBeforeSample = Math.min(
+      (lastDeletedIdx + 1) * meta.chunkSize,
+      meta.totalSamples
+    );
+    await this.store.updateMeta({
+      ...meta,
+      storedBytes,
+      trimmedBeforeSample: Math.max(meta.trimmedBeforeSample ?? 0, trimmedBeforeSample),
+    });
+  }
+
   private async _activeWriter(captureId: string): Promise<LaStreamWriter | null> {
     const pending = this.writers.get(captureId);
     return pending ? pending : null;
@@ -279,13 +321,16 @@ export class LaHistoryBuffer {
           format: encoded.format,
         }]);
         const current = (await this.store.getMeta(captureId)) ?? meta;
+        const storedBytes = (current.storedBytes ?? 0) + encoded.data.length;
         await this.store.updateMeta({
           ...current,
           totalSamples: Math.max(current.totalSamples, startSample + samples),
           chunkCount: Math.max(current.chunkCount, chunkIdx + 1),
+          storedBytes,
         });
         // Cache the decoded raw bytes — consumers expect decoded samples.
         this._putInCache(`${captureId}:${chunkIdx}`, raw);
+        await this._enforceRetention(captureId, current.retentionBytes);
       },
     };
 

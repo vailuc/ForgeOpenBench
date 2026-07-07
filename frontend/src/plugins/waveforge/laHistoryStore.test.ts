@@ -73,10 +73,22 @@ class MockIDBObjectStore {
   }
 
   index() {
+    const data = this.data;
     return {
       getAllKeys() {
         const req = new MockIDBRequest();
         queueMicrotask(() => req.dispatchSuccess([]));
+        return req;
+      },
+      getAll(range) {
+        const req = new MockIDBRequest();
+        queueMicrotask(() => {
+          const values = [];
+          for (const record of data.values()) {
+            if (record.captureId === range) values.push(record);
+          }
+          req.dispatchSuccess(values);
+        });
         return req;
       },
     };
@@ -466,5 +478,48 @@ describe("LaHistoryBuffer", () => {
     expect(meta.chunkCount).toBe(2);
     const window = await buf.getWindow(id, 0, 12);
     expect(Array.from(window)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  });
+
+  it("evicts oldest chunks when storedBytes exceeds retentionBytes", async () => {
+    const id = await buf.createCapture({
+      sampleRate: 1_000_000,
+      width: 8,
+      source: "stream-test",
+      importedAt: new Date().toISOString(),
+      chunkSize: 10,
+      bps: 1,
+      retentionBytes: 30,
+    });
+    // Three full chunks of 10 bytes each ≈ 30 bytes budget, but encoded length is the raw length
+    // here (RLE of flat-ish data). Stream enough to create 3 full chunks.
+    for (let i = 0; i < 5; i++) {
+      await buf.appendChunk(id, new Uint8Array(10).map((_, j) => i * 10 + j));
+    }
+    const meta = await buf.finalizeCapture(id);
+    expect(meta.totalSamples).toBe(50);
+    expect(meta.storedBytes).toBeLessThanOrEqual(30);
+    expect(meta.trimmedBeforeSample).toBeGreaterThan(0);
+  });
+
+  it("updates trimmedBeforeSample and getWindow returns empty for fully trimmed ranges", async () => {
+    const id = await buf.createCapture({
+      sampleRate: 1_000_000,
+      width: 8,
+      source: "stream-test",
+      importedAt: new Date().toISOString(),
+      chunkSize: 10,
+      bps: 1,
+      retentionBytes: 20,
+    });
+    for (let i = 0; i < 5; i++) {
+      await buf.appendChunk(id, new Uint8Array(10).map((_, j) => i * 10 + j));
+    }
+    await buf.finalizeCapture(id);
+    const meta = await buf.getMeta(id);
+    expect(meta.trimmedBeforeSample).toBeGreaterThanOrEqual(10);
+    const before = await buf.getWindow(id, 0, meta.trimmedBeforeSample);
+    expect(before.length).toBe(0);
+    const after = await buf.getWindow(id, meta.trimmedBeforeSample, meta.totalSamples - meta.trimmedBeforeSample);
+    expect(after.length).toBeGreaterThan(0);
   });
 });
