@@ -383,6 +383,12 @@ export function WaveformLaView(props: Props) {
       });
       liveCaptureIdRef.current = id;
       setActiveCaptureId(id);
+      // Clear stale view and pick a live-friendly zoom (≈50 ms) so the tail is visible.
+      fullCaptureRef.current = null;
+      paddedBufferRef.current = null;
+      setWindowedCapture(null);
+      setZoomSamples(Math.min(sampleRate * 0.05, 100_000));
+      setPanSample(0);
       const meta = await historyRef.current.getMeta(id);
       if (meta) setCaptureMeta(meta);
 
