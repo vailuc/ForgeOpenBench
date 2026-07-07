@@ -125,8 +125,11 @@ export function WaveformLaView(props: Props) {
   const acquireModeRef = useRef<LaAcquireMode>(acquireMode);
   const liveOverviewRef = useRef<Uint8Array | null>(null);
   const liveOverviewStrideRef = useRef(1);
+  const liveOverviewWriteRef = useRef(0);
   const liveTailRef = useRef<Uint8Array | null>(null);
   const liveTailStartRef = useRef(0);
+  const liveTailWriteRef = useRef(0);
+  const liveTailMaxSamplesRef = useRef(2_000_000);
   const [, setLiveOverviewTick] = useState(0);
   useEffect(() => { acquireModeRef.current = acquireMode; }, [acquireMode]);
 
@@ -154,11 +157,12 @@ export function WaveformLaView(props: Props) {
     const tail = liveTailRef.current;
     if (isRunning && tail && tail.length > 0) {
       const tailStart = liveTailStartRef.current;
-      const tailSamples = tail.length / bps;
+      const validBytes = liveTailWriteRef.current;
+      const tailSamples = validBytes / bps;
       const tailEnd = tailStart + tailSamples;
       if (pan + zoom <= tailEnd && pan >= tailStart) {
         const startByte = Math.round((pan - tailStart) * bps);
-        const endByte = Math.min(startByte + Math.round(zoom * bps), tail.length);
+        const endByte = Math.min(startByte + Math.round(zoom * bps), validBytes);
         setWindowedCapture({
           sampleRate: captureMeta.sampleRate,
           width: captureMeta.width,
@@ -387,6 +391,8 @@ export function WaveformLaView(props: Props) {
       liveCaptureIdRef.current = null;
       liveTailRef.current = null;
       liveTailStartRef.current = 0;
+      liveTailWriteRef.current = 0;
+      liveOverviewWriteRef.current = 0;
       // Zoom out to show the full capture now that it's finished.
       setZoomSamples(null);
       setPanSample(0);
@@ -404,8 +410,10 @@ export function WaveformLaView(props: Props) {
     singleArmedAtRef.current = 0;
     lastWriteRef.current = Promise.resolve();
     liveOverviewRef.current = null;
+    liveOverviewWriteRef.current = 0;
     liveTailRef.current = null;
     liveTailStartRef.current = 0;
+    liveTailWriteRef.current = 0;
     try {
       await transport.configure({ mode: "la", sample_rate_hz: sampleRate, sample_width: width });
       const effectiveRate = transport.effectiveSampleRate ?? sampleRate;
@@ -430,6 +438,15 @@ export function WaveformLaView(props: Props) {
       setZoomSamples(Math.min(Math.floor(effectiveRate * 0.2), 200_000));
       setPanSample(0);
       liveOverviewStrideRef.current = Math.max(1, Math.floor(effectiveRate / 2000));
+      // Pre-allocate overview buffer: 10s * 2000 overview-samples/s * bps
+      const overviewTotalBytes = 10 * 2000 * effectiveBps;
+      liveOverviewRef.current = new Uint8Array(overviewTotalBytes);
+      liveOverviewWriteRef.current = 0;
+      // Pre-allocate tail buffer at max size
+      liveTailMaxSamplesRef.current = 2_000_000;
+      liveTailRef.current = new Uint8Array(liveTailMaxSamplesRef.current * effectiveBps);
+      liveTailWriteRef.current = 0;
+      liveTailStartRef.current = 0;
       const meta = await historyRef.current.getMeta(id);
       if (meta) setCaptureMeta(meta);
 
@@ -447,52 +464,42 @@ export function WaveformLaView(props: Props) {
         // even if IDB writes are slow.
         liveTotalSamplesRef.current += chunkSamples;
 
-        // Incrementally downsample for the live overview bar.
+        // Incrementally downsample for the live overview bar (in-place, no alloc).
         const stride = liveOverviewStrideRef.current;
         const bpsLocal = effectiveBps;
-        const nOverview = Math.ceil(chunkSamples / stride);
-        const downsampled = new Uint8Array(nOverview * bpsLocal);
-        for (let i = 0, j = 0; i < chunkSamples && j < nOverview; i += stride, j++) {
-          const srcOff = i * bpsLocal;
-          const dstOff = j * bpsLocal;
-          downsampled[dstOff] = bytes[srcOff] ?? 0;
-          if (bpsLocal === 2) downsampled[dstOff + 1] = bytes[srcOff + 1] ?? 0;
-        }
-        const prev = liveOverviewRef.current;
-        if (!prev) {
-          liveOverviewRef.current = downsampled;
-        } else {
-          const combined = new Uint8Array(prev.length + downsampled.length);
-          combined.set(prev, 0);
-          combined.set(downsampled, prev.length);
-          liveOverviewRef.current = combined;
+        const ovBuf = liveOverviewRef.current;
+        if (ovBuf) {
+          const nOverview = Math.ceil(chunkSamples / stride);
+          for (let i = 0, j = 0; i < chunkSamples && j < nOverview; i += stride, j++) {
+            const srcOff = i * bpsLocal;
+            const dstOff = liveOverviewWriteRef.current + j * bpsLocal;
+            if (dstOff + bpsLocal > ovBuf.length) break;
+            ovBuf[dstOff] = bytes[srcOff] ?? 0;
+            if (bpsLocal === 2) ovBuf[dstOff + 1] = bytes[srcOff + 1] ?? 0;
+          }
+          liveOverviewWriteRef.current = Math.min(
+            liveOverviewWriteRef.current + nOverview * bpsLocal,
+            ovBuf.length
+          );
         }
 
-        // Append to rolling in-memory tail buffer for instant window slicing.
-        const tailMaxSamples = 2_000_000;
-        const tailPrev = liveTailRef.current;
-        if (!tailPrev) {
-          liveTailRef.current = bytes.slice();
-          liveTailStartRef.current = 0;
-        } else {
-          const prevSamples = tailPrev.length / bpsLocal;
-          if (prevSamples + chunkSamples <= tailMaxSamples) {
-            const grown = new Uint8Array(tailPrev.length + bytes.length);
-            grown.set(tailPrev, 0);
-            grown.set(bytes, tailPrev.length);
-            liveTailRef.current = grown;
+        // Write into pre-allocated tail buffer (in-place, no alloc).
+        const tailBuf = liveTailRef.current;
+        if (tailBuf) {
+          const writeBytes = bytes.length;
+          const writeOff = liveTailWriteRef.current;
+          const tailMaxBytes = tailBuf.length;
+          if (writeOff + writeBytes <= tailMaxBytes) {
+            // Fits — write at current offset.
+            tailBuf.set(bytes, writeOff);
+            liveTailWriteRef.current = writeOff + writeBytes;
           } else {
-            // Keep only the most recent tailMaxSamples samples.
-            const keepBytes = tailMaxSamples * bpsLocal;
-            const combined = new Uint8Array(keepBytes + bytes.length);
-            const dropSamples = (prevSamples + chunkSamples) - tailMaxSamples;
-            const keepFromPrev = tailPrev.length - (dropSamples * bpsLocal);
-            if (keepFromPrev > 0) {
-              combined.set(tailPrev.subarray(tailPrev.length - keepFromPrev), 0);
-            }
-            combined.set(bytes, Math.max(0, keepFromPrev));
-            liveTailRef.current = combined.subarray(0, Math.min(combined.length, keepBytes + bytes.length));
-            liveTailStartRef.current = liveTotalSamplesRef.current - Math.min(combined.length / bpsLocal, tailMaxSamples);
+            // Overflow — shift left by one chunk and write at end.
+            const shiftBytes = writeBytes;
+            tailBuf.copyWithin(0, shiftBytes, tailMaxBytes);
+            tailBuf.set(bytes, tailMaxBytes - writeBytes);
+            liveTailWriteRef.current = tailMaxBytes;
+            liveTailStartRef.current = liveTotalSamplesRef.current - (tailMaxBytes / bpsLocal);
           }
         }
 
@@ -1019,10 +1026,10 @@ export function WaveformLaView(props: Props) {
               totalSamples={totalSamples}
               onPanChange={setPanSample}
             />
-          ) : isRunning && liveOverviewRef.current && liveOverviewRef.current.length > 0 ? (
+          ) : isRunning && liveOverviewRef.current && liveOverviewWriteRef.current > 0 ? (
             <LaOverview
-              samples={liveOverviewRef.current}
-              width={width}
+              samples={liveOverviewRef.current.subarray(0, liveOverviewWriteRef.current)}
+              width={captureMeta?.width ?? width}
               channels={channels}
               zoomSamples={zoomSamples}
               panSample={panSample}
