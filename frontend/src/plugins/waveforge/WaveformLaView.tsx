@@ -123,6 +123,9 @@ export function WaveformLaView(props: Props) {
   const singleArmedAtRef = useRef(0);
   const followTailRef = useRef(false);
   const acquireModeRef = useRef<LaAcquireMode>(acquireMode);
+  const liveOverviewRef = useRef<Uint8Array | null>(null);
+  const liveOverviewStrideRef = useRef(1);
+  const [, setLiveOverviewTick] = useState(0);
   useEffect(() => { acquireModeRef.current = acquireMode; }, [acquireMode]);
 
   const IN_MEMORY_THRESHOLD = 50 * 1024 * 1024; // 50 MB — slice synchronously, skip IndexedDB on pan/zoom
@@ -374,6 +377,8 @@ export function WaveformLaView(props: Props) {
     liveTotalSamplesRef.current = 0;
     singleArmedAtRef.current = 0;
     lastWriteRef.current = Promise.resolve();
+    liveOverviewRef.current = null;
+    liveOverviewStrideRef.current = Math.max(1, Math.floor(sampleRate / 2000));
     try {
       await transport.configure({ mode: "la", sample_rate_hz: sampleRate, sample_width: width });
       const id = await historyRef.current.createCapture({
@@ -388,11 +393,11 @@ export function WaveformLaView(props: Props) {
       });
       liveCaptureIdRef.current = id;
       setActiveCaptureId(id);
-      // Clear stale view and pick a live-friendly zoom (~1s) so protocol bursts are visible.
+      // Clear stale view and pick a live-friendly zoom (~200ms) for protocol detail.
       fullCaptureRef.current = null;
       paddedBufferRef.current = null;
       setWindowedCapture(null);
-      setZoomSamples(Math.min(Math.floor(sampleRate * 1.0), 1_000_000));
+      setZoomSamples(Math.min(Math.floor(sampleRate * 0.2), 200_000));
       setPanSample(0);
       const meta = await historyRef.current.getMeta(id);
       if (meta) setCaptureMeta(meta);
@@ -406,6 +411,28 @@ export function WaveformLaView(props: Props) {
         const chunkSamples = chunk.samples;
         const captureId = liveCaptureIdRef.current;
         const isFirstChunk = liveTotalSamplesRef.current === 0;
+
+        // Incrementally downsample for the live overview bar.
+        const stride = liveOverviewStrideRef.current;
+        const bpsLocal = width === 16 ? 2 : 1;
+        const nOverview = Math.ceil(chunkSamples / stride);
+        const downsampled = new Uint8Array(nOverview * bpsLocal);
+        for (let i = 0, j = 0; i < chunkSamples && j < nOverview; i += stride, j++) {
+          const srcOff = i * bpsLocal;
+          const dstOff = j * bpsLocal;
+          downsampled[dstOff] = bytes[srcOff] ?? 0;
+          if (bpsLocal === 2) downsampled[dstOff + 1] = bytes[srcOff + 1] ?? 0;
+        }
+        const prev = liveOverviewRef.current;
+        if (!prev) {
+          liveOverviewRef.current = downsampled;
+        } else {
+          const combined = new Uint8Array(prev.length + downsampled.length);
+          combined.set(prev, 0);
+          combined.set(downsampled, prev.length);
+          liveOverviewRef.current = combined;
+        }
+
         lastWriteRef.current = lastWriteRef.current.then(async () => {
           await historyRef.current.appendChunk(captureId, bytes);
           liveTotalSamplesRef.current += chunkSamples;
@@ -474,6 +501,8 @@ export function WaveformLaView(props: Props) {
         const target = Math.max(0, total - zoom);
         setPanSample(prev => (prev === target ? prev : target));
       }
+      // Trigger overview re-render with latest downsampled data.
+      setLiveOverviewTick(v => v + 1);
     };
     tick();
     const timer = setInterval(tick, 200);
@@ -920,7 +949,7 @@ export function WaveformLaView(props: Props) {
             )}
           </div>
           {/* Viewport overview / minimap */}
-          {fullCaptureRef.current && fullCaptureRef.current.samples.length > 0 && (
+          {fullCaptureRef.current && fullCaptureRef.current.samples.length > 0 ? (
             <LaOverview
               samples={fullCaptureRef.current.samples}
               width={fullCaptureRef.current.width}
@@ -930,7 +959,18 @@ export function WaveformLaView(props: Props) {
               totalSamples={totalSamples}
               onPanChange={setPanSample}
             />
-          )}
+          ) : isRunning && liveOverviewRef.current && liveOverviewRef.current.length > 0 ? (
+            <LaOverview
+              samples={liveOverviewRef.current}
+              width={width}
+              channels={channels}
+              zoomSamples={zoomSamples}
+              panSample={panSample}
+              totalSamples={liveTotalSamplesRef.current || totalSamples}
+              onPanChange={setPanSample}
+              sampleStride={liveOverviewStrideRef.current}
+            />
+          ) : null}
           {/* Bottom decoders panel */}
           <div className="h-40 rounded border border-fob-border overflow-hidden bg-fob-surface shrink-0 min-w-0">
             <LaDecodersPanel
