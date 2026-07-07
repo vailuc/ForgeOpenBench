@@ -404,13 +404,13 @@ export function WaveformLaView(props: Props) {
     singleArmedAtRef.current = 0;
     lastWriteRef.current = Promise.resolve();
     liveOverviewRef.current = null;
-    liveOverviewStrideRef.current = Math.max(1, Math.floor(sampleRate / 2000));
     liveTailRef.current = null;
     liveTailStartRef.current = 0;
     try {
       await transport.configure({ mode: "la", sample_rate_hz: sampleRate, sample_width: width });
+      const effectiveRate = transport.effectiveSampleRate ?? sampleRate;
       const id = await historyRef.current.createCapture({
-        sampleRate,
+        sampleRate: effectiveRate,
         width,
         source: "live",
         importedAt: new Date().toISOString(),
@@ -425,8 +425,9 @@ export function WaveformLaView(props: Props) {
       fullCaptureRef.current = null;
       paddedBufferRef.current = null;
       setWindowedCapture(null);
-      setZoomSamples(Math.min(Math.floor(sampleRate * 0.2), 200_000));
+      setZoomSamples(Math.min(Math.floor(effectiveRate * 0.2), 200_000));
       setPanSample(0);
+      liveOverviewStrideRef.current = Math.max(1, Math.floor(effectiveRate / 2000));
       const meta = await historyRef.current.getMeta(id);
       if (meta) setCaptureMeta(meta);
 
@@ -439,6 +440,10 @@ export function WaveformLaView(props: Props) {
         const chunkSamples = chunk.samples;
         const captureId = liveCaptureIdRef.current;
         const isFirstChunk = liveTotalSamplesRef.current === 0;
+
+        // Update total samples synchronously so follow-tail stays responsive
+        // even if IDB writes are slow.
+        liveTotalSamplesRef.current += chunkSamples;
 
         // Incrementally downsample for the live overview bar.
         const stride = liveOverviewStrideRef.current;
@@ -485,19 +490,18 @@ export function WaveformLaView(props: Props) {
             }
             combined.set(bytes, Math.max(0, keepFromPrev));
             liveTailRef.current = combined.subarray(0, Math.min(combined.length, keepBytes + bytes.length));
-            liveTailStartRef.current = liveTotalSamplesRef.current + chunkSamples - Math.min(combined.length / bpsLocal, tailMaxSamples);
+            liveTailStartRef.current = liveTotalSamplesRef.current - Math.min(combined.length / bpsLocal, tailMaxSamples);
           }
         }
 
         lastWriteRef.current = lastWriteRef.current.then(async () => {
           await historyRef.current.appendChunk(captureId, bytes);
-          liveTotalSamplesRef.current += chunkSamples;
           if (isFirstChunk) {
             // Load probe after first chunk to auto-configure decoder channel/baud settings.
             try {
               const probeSamples = await historyRef.current.getProbe(captureId);
               setProbeCapture({
-                sampleRate,
+                sampleRate: effectiveRate,
                 width,
                 samples: probeSamples,
                 source: "live",

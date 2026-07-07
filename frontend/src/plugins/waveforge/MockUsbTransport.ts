@@ -9,8 +9,8 @@ import { generateLaTestPattern } from "./laDecoders";
  * from the USB bridge.
  *
  * The protocol burst (~2k samples of UART/I2C/SPI) is generated once and
- * repeated at the start of every 1-second window so that follow-tail always
- * has live data to display.
+ * tiled continuously to fill every chunk, so the waveform and decoders
+ * always have live protocol data to display.
  */
 export class MockUsbTransport implements IUsbTransport {
   private dataHandlers = new Set<(chunk: UsbDataChunk) => void>();
@@ -18,39 +18,44 @@ export class MockUsbTransport implements IUsbTransport {
   private running = false;
   private timer: ReturnType<typeof setInterval> | null = null;
   private config: UsbConfig | null = null;
+  private _effectiveRate = 0;
+
+  get effectiveSampleRate(): number { return this._effectiveRate; }
 
   async configure(cfg: UsbConfig): Promise<void> {
     this.config = cfg;
+    this._effectiveRate = Math.min(cfg.sample_rate_hz, 2_000_000);
   }
 
   async start(): Promise<void> {
     if (this.running || !this.config) return;
     this.running = true;
 
-    const rate = Math.min(this.config.sample_rate_hz, 2_000_000);
+    const rate = this._effectiveRate;
     const bps = this.config.sample_width === 16 ? 2 : 1;
     const width = this.config.sample_width === 16 ? 16 : 8;
     const durationS = 10;
     const totalSamples = rate * durationS;
     const chunkSamples = Math.max(1, Math.floor(rate * 0.05)); // 50 ms chunk
 
-    // Generate the protocol burst once — it's ~2k samples of UART/I2C/SPI.
+    // Generate one protocol burst — all UART/I2C/SPI data fits in ~2k samples.
     // generateLaTestPattern always produces 1-byte-per-sample data.
-    // Expand to 2 bytes per sample (little-endian) when width is 16-bit.
-    const burstDurationS = 0.01; // 10ms is enough for all protocol bursts
+    const burstDurationS = 0.01; // 10ms
     const { samples: burstRaw, dataEndSample } = generateLaTestPattern(rate, burstDurationS);
     const burstLen = Math.min(dataEndSample, burstRaw.length); // sample count
-    let burstSamples: Uint8Array;
-    if (bps === 2) {
-      burstSamples = new Uint8Array(burstLen * 2);
-      for (let i = 0; i < burstLen; i++) {
-        burstSamples[i * 2] = burstRaw[i];     // low byte
-        burstSamples[i * 2 + 1] = 0;           // high byte
-      }
-    } else {
-      burstSamples = burstRaw.subarray(0, burstLen);
-    }
-    const samplesPerSec = rate; // 1 second of samples
+
+    // Expand to 2 bytes per sample (little-endian) when width is 16-bit.
+    const burstBytes: Uint8Array = bps === 2
+      ? (() => {
+          const expanded = new Uint8Array(burstLen * 2);
+          for (let i = 0; i < burstLen; i++) {
+            expanded[i * 2] = burstRaw[i];
+            expanded[i * 2 + 1] = 0;
+          }
+          return expanded;
+        })()
+      : burstRaw.subarray(0, burstLen);
+
     let emitted = 0;
 
     this.timer = setInterval(() => {
@@ -64,17 +69,11 @@ export class MockUsbTransport implements IUsbTransport {
       const nSamples = endSample - startSample;
       const data = new Uint8Array(nSamples * bps);
 
-      // Inject the protocol burst at the start of every 1-second window.
-      const secStart = Math.floor(startSample / samplesPerSec) * samplesPerSec;
-      const burstStart = secStart;
-      const burstEnd = secStart + burstLen; // burstLen is in samples
-      if (endSample > burstStart && startSample < burstEnd) {
-        const copyStart = Math.max(startSample, burstStart);
-        const copyEnd = Math.min(endSample, burstEnd);
-        const dstOff = (copyStart - startSample) * bps;
-        const srcOff = (copyStart - secStart) * bps;
-        const copyLen = (copyEnd - copyStart) * bps;
-        data.set(burstSamples.subarray(srcOff, srcOff + copyLen), dstOff);
+      // Tile the burst continuously to fill the entire chunk with protocol data.
+      const burstByteLen = burstBytes.length;
+      for (let off = 0; off < data.length; off += burstByteLen) {
+        const copyLen = Math.min(burstByteLen, data.length - off);
+        data.set(burstBytes.subarray(0, copyLen), off);
       }
 
       emitted = endSample;

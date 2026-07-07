@@ -15,6 +15,8 @@ export interface IUsbTransport {
   stop(): Promise<void>;
   onData(handler: UsbDataHandler): () => void;
   onStopped(handler: () => void): () => void;
+  /** Actual sample rate the transport will use (may differ from configured rate). */
+  readonly effectiveSampleRate?: number;
 }
 
 export class UsbTransport implements IUsbTransport {
