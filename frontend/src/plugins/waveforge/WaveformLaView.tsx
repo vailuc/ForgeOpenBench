@@ -350,9 +350,9 @@ export function WaveformLaView(props: Props) {
     stoppedOffRef.current?.();
     stoppedOffRef.current = null;
     followTailRef.current = false;
-    try { await activeTransportRef.current.stop(); } catch { /* already stopped */ }
     const id = liveCaptureIdRef.current;
     if (id) {
+      try { await activeTransportRef.current.stop(); } catch { /* already stopped */ }
       await lastWriteRef.current.catch(() => {});
       try { await historyRef.current.finalizeCapture(id); } catch (e) { console.error("[WaveformLaView] finalize failed", e); }
       const meta = await historyRef.current.getMeta(id);
