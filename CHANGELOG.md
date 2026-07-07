@@ -26,6 +26,10 @@
 - **WaveForge LA — binary streaming (PR A2)**
   - `usb_server.py` now sends LA data (direct pyusb and sigrok) as binary WebSocket frames using the existing Rust-frame format, with sample width (8|16) stored in the reserved byte.
   - `UsbTransport` parses the width from binary LA frames and exposes `supportsBinaryLa`; old bridges that send JSON `usb_data` still work as a fallback.
+- **WaveForge LA — live-to-history DVR wiring (PR A3)**
+  - `WaveformLaView` Run/Single/Stop now drive the USB transport and stream LA data into `LaHistoryBuffer` via `appendChunk`.
+  - Live viewport follows the capture tail while running; Stop unpins the view and the existing pan/zoom + `getWindow` path serves history.
+  - Single mode triggers on the configured edge using `handleLaAcquireMode` and stops after trigger or timeout.
 
 ### Known Limitations
 - CAN decoder lacks bit destuffing — real captures cannot be fully decoded yet (issue #14).

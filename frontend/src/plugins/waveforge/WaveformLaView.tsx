@@ -8,8 +8,8 @@ import { ChannelsPanel } from "./ChannelsPanel";
 import { LaDecodersPanel } from "./LaDecodersPanel";
 import { loadChannels, saveChannels } from "./laChannelConfig";
 import type { LaChannel } from "./laChannelConfig";
-import type { LaAcquireMode } from "./laAcquireModes";
-import type { LaTriggerConfig } from "./laAcquireModes";
+import type { LaAcquireMode, LaAcquireResult, LaTriggerConfig } from "./laAcquireModes";
+import { handleLaAcquireMode } from "./laAcquireModes";
 import type { LaCapture, DecoderDefaults } from "./laDecoders";
 import { inferDecoderDefaults, generateLaTestPattern, decodeUartChunk, decodeI2C, decodeSPI, decodeCAN, decodeOneWire, decodeSWD, decodeJTAG, decodeModbus, decodeLIN, findNearestUartFrame, findNearestI2CFrame, findNearestSpiFrame, findNearestCanFrame, findNearestOneWireFrame, findNearestSwdFrame, findNearestJtagFrame, findNearestModbusFrame, findNearestLinFrame } from "./laDecoders";
 import { parseLaCsv, parseLaJson, detectLaFormat, streamSigrokSr } from "./laImport";
@@ -84,6 +84,7 @@ function applyChannelVisibility(
 export function WaveformLaView(props: Props) {
   const [channels, setChannels] = useState<LaChannel[]>(loadChannels);
   const [sampleRate, setSampleRate] = useState(12_000_000);
+  const width: 8 | 16 = 16; // future: width selector
   const [acquireMode, setAcquireMode] = useState<LaAcquireMode>("stopped");
   const [showCursors, setShowCursors] = useState(false);
   const [cursorA, setCursorA] = useState<Cursor>({ sample: 0, dragging: false });
@@ -108,6 +109,17 @@ export function WaveformLaView(props: Props) {
   const [captureMeta, setCaptureMeta] = useState<LaCaptureMeta | null>(null);
   const [windowedCapture, setWindowedCapture] = useState<LaCapture | null>(null);
   const [probeCapture, setProbeCapture] = useState<LaCapture | null>(null);
+
+  // Live capture bookkeeping
+  const liveCaptureIdRef = useRef<string | null>(null);
+  const dataOffRef = useRef<(() => void) | null>(null);
+  const stoppedOffRef = useRef<(() => void) | null>(null);
+  const lastWriteRef = useRef<Promise<void>>(Promise.resolve());
+  const liveTotalSamplesRef = useRef(0);
+  const singleArmedAtRef = useRef(0);
+  const followTailRef = useRef(false);
+  const acquireModeRef = useRef<LaAcquireMode>(acquireMode);
+  useEffect(() => { acquireModeRef.current = acquireMode; }, [acquireMode]);
 
   const IN_MEMORY_THRESHOLD = 50 * 1024 * 1024; // 50 MB — slice synchronously, skip IndexedDB on pan/zoom
   const PADDING_FACTOR = 1.0; // 1× zoomSamples extra on each side for scroll buffer
@@ -316,9 +328,119 @@ export function WaveformLaView(props: Props) {
   const [useLegacy, setUseLegacy] = useState(false);
 
   const isRunning = acquireMode === "running" || acquireMode === "single-armed";
-  const handleRun = useCallback(() => setAcquireMode("running"), []);
-  const handleStop = useCallback(() => setAcquireMode("stopped"), []);
-  const handleSingle = useCallback(() => setAcquireMode("single-armed"), []);
+
+  const handleStop = useCallback(async () => {
+    dataOffRef.current?.();
+    dataOffRef.current = null;
+    stoppedOffRef.current?.();
+    stoppedOffRef.current = null;
+    followTailRef.current = false;
+    try { await props.transport.stop(); } catch { /* already stopped */ }
+    const id = liveCaptureIdRef.current;
+    if (id) {
+      await lastWriteRef.current.catch(() => {});
+      try { await historyRef.current.finalizeCapture(id); } catch (e) { console.error("[WaveformLaView] finalize failed", e); }
+      const meta = await historyRef.current.getMeta(id);
+      if (meta) setCaptureMeta(meta);
+      liveCaptureIdRef.current = null;
+    }
+    setAcquireMode("stopped");
+  }, [props.transport]);
+
+  const startLiveCapture = useCallback(async (mode: "running" | "single-armed") => {
+    if (!props.connected || isRunning) return;
+    await handleStop();
+    setAcquireMode(mode);
+    followTailRef.current = true;
+    liveTotalSamplesRef.current = 0;
+    singleArmedAtRef.current = 0;
+    lastWriteRef.current = Promise.resolve();
+    try {
+      await props.transport.configure({ mode: "la", sample_rate_hz: sampleRate, sample_width: width });
+      const id = await historyRef.current.createCapture({
+        sampleRate,
+        width,
+        source: "live",
+        importedAt: new Date().toISOString(),
+        channelLabels: channels.map(c => c.label),
+        chunkSize: 1_000_000,
+        bps: width === 16 ? 2 : 1,
+      });
+      liveCaptureIdRef.current = id;
+      setActiveCaptureId(id);
+      const meta = await historyRef.current.getMeta(id);
+      if (meta) setCaptureMeta(meta);
+
+      dataOffRef.current = props.transport.onData((chunk) => {
+        if (chunk.mode !== "la" || !liveCaptureIdRef.current) return;
+        const bytes = chunk.data?.length
+          ? chunk.data
+          : Uint8Array.from(atob(chunk.b64), c => c.charCodeAt(0));
+        if (bytes.length === 0) return;
+        const chunkSamples = chunk.samples;
+        const captureId = liveCaptureIdRef.current;
+        lastWriteRef.current = lastWriteRef.current.then(async () => {
+          await historyRef.current.appendChunk(captureId, bytes);
+          liveTotalSamplesRef.current += chunkSamples;
+          if (acquireModeRef.current === "single-armed") {
+            const result: LaAcquireResult = handleLaAcquireMode({
+              mode: "single-armed",
+              samples: bytes,
+              width,
+              trigger,
+              totalSamples: liveTotalSamplesRef.current,
+              armedAtSample: singleArmedAtRef.current,
+              timeoutSamples: sampleRate * 5,
+            });
+            if (result.stop) {
+              setAcquireMode(result.mode);
+              await handleStop();
+            }
+          }
+        }).catch(e => console.error("[WaveformLaView] chunk write failed", e));
+      });
+      stoppedOffRef.current = props.transport.onStopped(() => { void handleStop(); });
+      await props.transport.start();
+    } catch (e) {
+      console.error("[WaveformLaView] start failed", e);
+      await handleStop();
+    }
+  }, [props.connected, props.transport, sampleRate, width, trigger, channels, isRunning, handleStop]);
+
+  const handleRun = useCallback(() => startLiveCapture("running"), [startLiveCapture]);
+  const handleSingle = useCallback(() => startLiveCapture("single-armed"), [startLiveCapture]);
+
+  // While running, poll capture meta and follow the live tail.
+  useEffect(() => {
+    if (!isRunning || !activeCaptureId) return;
+    const id = activeCaptureId;
+    let cancelled = false;
+    const tick = async () => {
+      const meta = await historyRef.current.getMeta(id);
+      if (cancelled || !meta) return;
+      setCaptureMeta(prev => {
+        if (prev && prev.totalSamples === meta.totalSamples && prev.chunkCount === meta.chunkCount) return prev;
+        return meta;
+      });
+      if (followTailRef.current) {
+        const zoom = zoomSamples ?? meta.totalSamples;
+        const target = Math.max(0, meta.totalSamples - zoom);
+        setPanSample(prev => (prev === target ? prev : target));
+      }
+    };
+    tick();
+    const timer = setInterval(tick, 200);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [isRunning, activeCaptureId, zoomSamples]);
+
+  // Stop capture when the view is hidden or unmounted.
+  useEffect(() => {
+    if (!props.isActive && isRunning) void handleStop();
+  }, [props.isActive, isRunning, handleStop]);
+
+  useEffect(() => {
+    return () => { void handleStop(); };
+  }, [handleStop]);
 
   const DECODE_LIMIT = 1_000_000; // do not run decoders on windows larger than 1M samples to avoid UI stalls
   const canDecode = windowedCapture && windowedCapture.samples.length / (windowedCapture.width === 16 ? 2 : 1) <= DECODE_LIMIT;
@@ -400,6 +522,7 @@ export function WaveformLaView(props: Props) {
   }, []);
 
   const handleImport = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (isRunning) return;
     const file = e.target.files?.[0];
     if (!file) return;
     const generation = ++loadGenerationRef.current;
@@ -501,10 +624,11 @@ export function WaveformLaView(props: Props) {
     setZoomSamples(null);
     setPanSample(0);
     if (fileInputRef.current) fileInputRef.current.value = "";
-  }, [activeCaptureId, channels, handleChannelsChange, setWindowedCapture, setProbeCapture]);
+  }, [activeCaptureId, channels, handleChannelsChange, setWindowedCapture, setProbeCapture, isRunning, handleStop]);
 
   const handlePattern = useCallback(async () => {
     if (isRunning) return;
+    await handleStop();
     const generation = ++loadGenerationRef.current;
     const rate = 1_000_000;
     const { samples, dataEndSample } = generateLaTestPattern(rate, 1);
@@ -550,7 +674,7 @@ export function WaveformLaView(props: Props) {
     const initialZoom = dataEndSample > 0 ? Math.ceil(dataEndSample * 1.5) : null;
     setZoomSamples(initialZoom);
     setPanSample(0);
-  }, [isRunning, activeCaptureId, channels, handleChannelsChange, setWindowedCapture, setProbeCapture]);
+  }, [isRunning, activeCaptureId, channels, handleChannelsChange, setWindowedCapture, setProbeCapture, handleStop]);
 
   const handleExport = useCallback(async () => {
     if (!activeCaptureId || !captureMeta) return;
