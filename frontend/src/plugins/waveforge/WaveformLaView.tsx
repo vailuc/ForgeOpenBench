@@ -140,7 +140,7 @@ export function WaveformLaView(props: Props) {
       paddedBufferRef.current = null;
       return;
     }
-    const total = captureMeta.totalSamples;
+    const total = Math.max(captureMeta.totalSamples, liveTotalSamplesRef.current);
     const zoom = zoomSamples ?? total;
     const pan = Math.max(0, Math.min(panSample, Math.max(total - zoom, 0)));
     const bps = captureMeta.width === 16 ? 2 : 1;
@@ -207,9 +207,11 @@ export function WaveformLaView(props: Props) {
     return () => { cancelled = true; };
   }, [activeCaptureId, captureMeta, panSample, zoomSamples]);
 
-  // Load probe for auto-detect whenever capture changes
+  // Load probe for auto-detect whenever capture changes (skipped during live capture)
+  const liveActive = acquireMode === "running" || acquireMode === "single-armed";
   useEffect(() => {
-    if (!activeCaptureId || !captureMeta) {
+    if (!activeCaptureId || !captureMeta || liveActive) {
+      if (liveActive) return; // keep existing probe during live capture
       setProbeCapture(null);
       return;
     }
@@ -230,7 +232,7 @@ export function WaveformLaView(props: Props) {
       setProbeCapture(null);
     });
     return () => { cancelled = true; };
-  }, [activeCaptureId, captureMeta]);
+  }, [activeCaptureId, captureMeta, liveActive]);
 
   const decoderDefaults = useMemo<DecoderDefaults>(() => {
     const probe = probeCapture ?? {
@@ -377,7 +379,7 @@ export function WaveformLaView(props: Props) {
         source: "live",
         importedAt: new Date().toISOString(),
         channelLabels: channels.map(c => c.label),
-        chunkSize: 1_000_000,
+        chunkSize: 100_000,
         bps: width === 16 ? 2 : 1,
         retentionBytes,
       });
@@ -440,13 +442,18 @@ export function WaveformLaView(props: Props) {
     const tick = async () => {
       const meta = await historyRef.current.getMeta(id);
       if (cancelled || !meta) return;
+      // Only update captureMeta when retention-related fields change — not on every
+      // totalSamples bump, which would retrigger the window-load effect needlessly.
       setCaptureMeta(prev => {
-        if (prev && prev.totalSamples === meta.totalSamples && prev.chunkCount === meta.chunkCount) return prev;
+        if (!prev) return meta;
+        if (prev.storedBytes === meta.storedBytes &&
+            prev.trimmedBeforeSample === meta.trimmedBeforeSample) return prev;
         return meta;
       });
       if (followTailRef.current) {
-        const zoom = zoomSamples ?? meta.totalSamples;
-        const target = Math.max(0, meta.totalSamples - zoom);
+        const total = liveTotalSamplesRef.current || meta.totalSamples;
+        const zoom = zoomSamples ?? total;
+        const target = Math.max(0, total - zoom);
         setPanSample(prev => (prev === target ? prev : target));
       }
     };

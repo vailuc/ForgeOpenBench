@@ -263,20 +263,22 @@ export class LaHistoryBuffer {
   // ── internal ──
 
   /** Enforce retention budget by deleting oldest chunks until storedBytes <= budget. */
-  private async _enforceRetention(captureId: string, budgetBytes?: number): Promise<void> {
-    if (!budgetBytes || budgetBytes <= 0) return;
-    const meta = await this.store.getMeta(captureId);
-    if (!meta || !meta.storedBytes) return;
-    if (meta.storedBytes <= budgetBytes) return;
+  private async _enforceRetention(
+    captureId: string,
+    liveMeta: { storedBytes: number; totalSamples: number; chunkCount: number; trimmedBeforeSample: number; retentionBytes?: number; chunkSize: number }
+  ): Promise<void> {
+    const budget = liveMeta.retentionBytes;
+    if (!budget || budget <= 0) return;
+    if (liveMeta.storedBytes <= budget) return;
 
     const records = await this.store.getChunkRecordsForCapture(captureId);
     records.sort((a, b) => a.chunkIdx - b.chunkIdx);
 
-    let storedBytes = meta.storedBytes;
+    let storedBytes = liveMeta.storedBytes;
     const toDelete: number[] = [];
     let lastDeletedIdx = -1;
     for (const record of records) {
-      if (storedBytes <= budgetBytes) break;
+      if (storedBytes <= budget) break;
       toDelete.push(record.chunkIdx);
       storedBytes -= record.data.length;
       lastDeletedIdx = record.chunkIdx;
@@ -287,15 +289,21 @@ export class LaHistoryBuffer {
     for (const idx of toDelete) {
       this.cache.delete(`${captureId}:${idx}`);
     }
+    const chunkSize = liveMeta.chunkSize;
     const trimmedBeforeSample = Math.min(
-      (lastDeletedIdx + 1) * meta.chunkSize,
-      meta.totalSamples
+      (lastDeletedIdx + 1) * chunkSize,
+      liveMeta.totalSamples
     );
-    await this.store.updateMeta({
-      ...meta,
-      storedBytes,
-      trimmedBeforeSample: Math.max(meta.trimmedBeforeSample ?? 0, trimmedBeforeSample),
-    });
+    liveMeta.storedBytes = storedBytes;
+    liveMeta.trimmedBeforeSample = Math.max(liveMeta.trimmedBeforeSample, trimmedBeforeSample);
+    const base = await this.store.getMeta(captureId);
+    if (base) {
+      await this.store.updateMeta({
+        ...base,
+        storedBytes,
+        trimmedBeforeSample: liveMeta.trimmedBeforeSample,
+      });
+    }
   }
 
   private async _activeWriter(captureId: string): Promise<LaStreamWriter | null> {
@@ -307,6 +315,16 @@ export class LaHistoryBuffer {
     const meta = await this.store.getMeta(captureId);
     if (!meta) throw new Error(`Capture ${captureId} not found`);
     const bps = meta.bps;
+
+    // Track mutable state in closure to avoid redundant IDB reads on every flush.
+    const liveMeta = {
+      storedBytes: meta.storedBytes ?? 0,
+      totalSamples: meta.totalSamples,
+      chunkCount: meta.chunkCount,
+      trimmedBeforeSample: meta.trimmedBeforeSample ?? 0,
+      retentionBytes: meta.retentionBytes,
+      chunkSize: meta.chunkSize,
+    };
 
     const sink: LaChunkSink = {
       flushChunk: async (chunkIdx, raw, startSample) => {
@@ -320,17 +338,19 @@ export class LaHistoryBuffer {
           data: encoded.data,
           format: encoded.format,
         }]);
-        const current = (await this.store.getMeta(captureId)) ?? meta;
-        const storedBytes = (current.storedBytes ?? 0) + encoded.data.length;
+        liveMeta.storedBytes += encoded.data.length;
+        liveMeta.totalSamples = Math.max(liveMeta.totalSamples, startSample + samples);
+        liveMeta.chunkCount = Math.max(liveMeta.chunkCount, chunkIdx + 1);
         await this.store.updateMeta({
-          ...current,
-          totalSamples: Math.max(current.totalSamples, startSample + samples),
-          chunkCount: Math.max(current.chunkCount, chunkIdx + 1),
-          storedBytes,
+          ...meta,
+          totalSamples: liveMeta.totalSamples,
+          chunkCount: liveMeta.chunkCount,
+          storedBytes: liveMeta.storedBytes,
+          trimmedBeforeSample: liveMeta.trimmedBeforeSample,
         });
         // Cache the decoded raw bytes — consumers expect decoded samples.
         this._putInCache(`${captureId}:${chunkIdx}`, raw);
-        await this._enforceRetention(captureId, current.retentionBytes);
+        await this._enforceRetention(captureId, liveMeta);
       },
     };
 
