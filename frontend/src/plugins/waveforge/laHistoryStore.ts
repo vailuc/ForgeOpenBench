@@ -228,15 +228,20 @@ export class LaHistoryStore {
     const chunkStore = tx.objectStore(CHUNK_STORE);
     const idx = chunkStore.index("byCapture");
 
-    // Delete all chunks for this capture
+    // Delete all chunks for this capture in a single transaction
     const range = IDBKeyRange.only(captureId);
     const keysReq = idx.getAllKeys(range);
     const keys = (await promisify<IDBValidKey[]>(keysReq)) as Array<[string, number]>;
     for (const key of keys) {
-      await promisifyVoid(chunkStore.delete(key));
+      chunkStore.delete(key);
     }
+    metaStore.delete(captureId);
 
-    await promisifyVoid(metaStore.delete(captureId));
+    return new Promise((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(new Error("Transaction aborted"));
+    });
   }
 
   /** Delete the entire database (nuclear option for testing / user clear). */
