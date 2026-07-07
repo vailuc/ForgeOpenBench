@@ -35,9 +35,21 @@ export class MockUsbTransport implements IUsbTransport {
     const chunkSamples = Math.max(1, Math.floor(rate * 0.05)); // 50 ms chunk
 
     // Generate the protocol burst once — it's ~2k samples of UART/I2C/SPI.
+    // generateLaTestPattern always produces 1-byte-per-sample data.
+    // Expand to 2 bytes per sample (little-endian) when width is 16-bit.
     const burstDurationS = 0.01; // 10ms is enough for all protocol bursts
-    const { samples: burstSamples, dataEndSample } = generateLaTestPattern(rate, burstDurationS);
-    const burstLen = Math.min(dataEndSample, burstSamples.length);
+    const { samples: burstRaw, dataEndSample } = generateLaTestPattern(rate, burstDurationS);
+    const burstLen = Math.min(dataEndSample, burstRaw.length); // sample count
+    let burstSamples: Uint8Array;
+    if (bps === 2) {
+      burstSamples = new Uint8Array(burstLen * 2);
+      for (let i = 0; i < burstLen; i++) {
+        burstSamples[i * 2] = burstRaw[i];     // low byte
+        burstSamples[i * 2 + 1] = 0;           // high byte
+      }
+    } else {
+      burstSamples = burstRaw.subarray(0, burstLen);
+    }
     const samplesPerSec = rate; // 1 second of samples
     let emitted = 0;
 
@@ -53,12 +65,10 @@ export class MockUsbTransport implements IUsbTransport {
       const data = new Uint8Array(nSamples * bps);
 
       // Inject the protocol burst at the start of every 1-second window.
-      // Check if this chunk overlaps with a burst region (first burstLen samples of each second).
       const secStart = Math.floor(startSample / samplesPerSec) * samplesPerSec;
       const burstStart = secStart;
-      const burstEnd = secStart + burstLen;
+      const burstEnd = secStart + burstLen; // burstLen is in samples
       if (endSample > burstStart && startSample < burstEnd) {
-        // This chunk overlaps with a burst — copy the relevant portion.
         const copyStart = Math.max(startSample, burstStart);
         const copyEnd = Math.min(endSample, burstEnd);
         const dstOff = (copyStart - startSample) * bps;

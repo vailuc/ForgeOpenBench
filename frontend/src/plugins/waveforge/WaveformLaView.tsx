@@ -125,6 +125,8 @@ export function WaveformLaView(props: Props) {
   const acquireModeRef = useRef<LaAcquireMode>(acquireMode);
   const liveOverviewRef = useRef<Uint8Array | null>(null);
   const liveOverviewStrideRef = useRef(1);
+  const liveTailRef = useRef<Uint8Array | null>(null);
+  const liveTailStartRef = useRef(0);
   const [, setLiveOverviewTick] = useState(0);
   useEffect(() => { acquireModeRef.current = acquireMode; }, [acquireMode]);
 
@@ -147,6 +149,28 @@ export function WaveformLaView(props: Props) {
     const zoom = zoomSamples ?? total;
     const pan = Math.max(0, Math.min(panSample, Math.max(total - zoom, 0)));
     const bps = captureMeta.width === 16 ? 2 : 1;
+
+    // Fast path 0: live capture — slice from in-memory rolling tail buffer.
+    const tail = liveTailRef.current;
+    if (isRunning && tail && tail.length > 0) {
+      const tailStart = liveTailStartRef.current;
+      const tailSamples = tail.length / bps;
+      const tailEnd = tailStart + tailSamples;
+      if (pan + zoom <= tailEnd && pan >= tailStart) {
+        const startByte = Math.round((pan - tailStart) * bps);
+        const endByte = Math.min(startByte + Math.round(zoom * bps), tail.length);
+        setWindowedCapture({
+          sampleRate: captureMeta.sampleRate,
+          width: captureMeta.width,
+          samples: tail.subarray(startByte, endByte),
+          source: captureMeta.source,
+          importedAt: captureMeta.importedAt,
+          channelLabels: captureMeta.channelLabels,
+        });
+        return;
+      }
+    }
+
     // Fast path 1: small captures stay in memory, slice synchronously
     const full = fullCaptureRef.current;
     if (full && full.samples.length <= IN_MEMORY_THRESHOLD) {
@@ -361,6 +385,8 @@ export function WaveformLaView(props: Props) {
       const meta = await historyRef.current.getMeta(id);
       if (meta) setCaptureMeta(meta);
       liveCaptureIdRef.current = null;
+      liveTailRef.current = null;
+      liveTailStartRef.current = 0;
       // Zoom out to show the full capture now that it's finished.
       setZoomSamples(null);
       setPanSample(0);
@@ -379,6 +405,8 @@ export function WaveformLaView(props: Props) {
     lastWriteRef.current = Promise.resolve();
     liveOverviewRef.current = null;
     liveOverviewStrideRef.current = Math.max(1, Math.floor(sampleRate / 2000));
+    liveTailRef.current = null;
+    liveTailStartRef.current = 0;
     try {
       await transport.configure({ mode: "la", sample_rate_hz: sampleRate, sample_width: width });
       const id = await historyRef.current.createCapture({
@@ -431,6 +459,34 @@ export function WaveformLaView(props: Props) {
           combined.set(prev, 0);
           combined.set(downsampled, prev.length);
           liveOverviewRef.current = combined;
+        }
+
+        // Append to rolling in-memory tail buffer for instant window slicing.
+        const tailMaxSamples = 2_000_000;
+        const tailPrev = liveTailRef.current;
+        if (!tailPrev) {
+          liveTailRef.current = bytes.slice();
+          liveTailStartRef.current = 0;
+        } else {
+          const prevSamples = tailPrev.length / bpsLocal;
+          if (prevSamples + chunkSamples <= tailMaxSamples) {
+            const grown = new Uint8Array(tailPrev.length + bytes.length);
+            grown.set(tailPrev, 0);
+            grown.set(bytes, tailPrev.length);
+            liveTailRef.current = grown;
+          } else {
+            // Keep only the most recent tailMaxSamples samples.
+            const keepBytes = tailMaxSamples * bpsLocal;
+            const combined = new Uint8Array(keepBytes + bytes.length);
+            const dropSamples = (prevSamples + chunkSamples) - tailMaxSamples;
+            const keepFromPrev = tailPrev.length - (dropSamples * bpsLocal);
+            if (keepFromPrev > 0) {
+              combined.set(tailPrev.subarray(tailPrev.length - keepFromPrev), 0);
+            }
+            combined.set(bytes, Math.max(0, keepFromPrev));
+            liveTailRef.current = combined.subarray(0, Math.min(combined.length, keepBytes + bytes.length));
+            liveTailStartRef.current = liveTotalSamplesRef.current + chunkSamples - Math.min(combined.length / bpsLocal, tailMaxSamples);
+          }
         }
 
         lastWriteRef.current = lastWriteRef.current.then(async () => {
