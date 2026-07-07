@@ -8,9 +8,9 @@ import { generateLaTestPattern } from "./laDecoders";
  * throttled cadence, so WaveformLaView behaves exactly as if data were arriving
  * from the USB bridge.
  *
- * The pattern's protocol data (UART/I2C/SPI) is all in the first ~2k samples;
- * the rest is idle zeros, so we generate only the first chunk eagerly and
- * synthesize zero-filled chunks on demand — no 40MB allocation upfront.
+ * The protocol burst (~2k samples of UART/I2C/SPI) is generated once and
+ * repeated at the start of every 1-second window so that follow-tail always
+ * has live data to display.
  */
 export class MockUsbTransport implements IUsbTransport {
   private dataHandlers = new Set<(chunk: UsbDataChunk) => void>();
@@ -34,10 +34,11 @@ export class MockUsbTransport implements IUsbTransport {
     const totalSamples = rate * durationS;
     const chunkSamples = Math.max(1, Math.floor(rate * 0.05)); // 50 ms chunk
 
-    // Generate only the first chunk eagerly — it contains all protocol bursts.
-    // The test pattern places UART/I2C/SPI in the first ~2k samples.
-    const firstChunkSamples = Math.min(chunkSamples, totalSamples);
-    const { samples: headSamples } = generateLaTestPattern(rate, firstChunkSamples / rate);
+    // Generate the protocol burst once — it's ~2k samples of UART/I2C/SPI.
+    const burstDurationS = 0.01; // 10ms is enough for all protocol bursts
+    const { samples: burstSamples, dataEndSample } = generateLaTestPattern(rate, burstDurationS);
+    const burstLen = Math.min(dataEndSample, burstSamples.length);
+    const samplesPerSec = rate; // 1 second of samples
     let emitted = 0;
 
     this.timer = setInterval(() => {
@@ -49,16 +50,23 @@ export class MockUsbTransport implements IUsbTransport {
         return;
       }
       const nSamples = endSample - startSample;
-      let data: Uint8Array;
-      if (startSample < headSamples.length / bps) {
-        // Slice from the eagerly-generated head
-        const byteStart = startSample * bps;
-        const byteEnd = Math.min(endSample * bps, headSamples.length);
-        data = headSamples.subarray(byteStart, byteEnd);
-      } else {
-        // Synthesize idle zeros — no allocation of the full 10s buffer
-        data = new Uint8Array(nSamples * bps);
+      const data = new Uint8Array(nSamples * bps);
+
+      // Inject the protocol burst at the start of every 1-second window.
+      // Check if this chunk overlaps with a burst region (first burstLen samples of each second).
+      const secStart = Math.floor(startSample / samplesPerSec) * samplesPerSec;
+      const burstStart = secStart;
+      const burstEnd = secStart + burstLen;
+      if (endSample > burstStart && startSample < burstEnd) {
+        // This chunk overlaps with a burst — copy the relevant portion.
+        const copyStart = Math.max(startSample, burstStart);
+        const copyEnd = Math.min(endSample, burstEnd);
+        const dstOff = (copyStart - startSample) * bps;
+        const srcOff = (copyStart - secStart) * bps;
+        const copyLen = (copyEnd - copyStart) * bps;
+        data.set(burstSamples.subarray(srcOff, srcOff + copyLen), dstOff);
       }
+
       emitted = endSample;
       const chunk: UsbDataChunk = {
         mode: "la",
