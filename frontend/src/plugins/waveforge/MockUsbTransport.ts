@@ -41,13 +41,11 @@ export class MockUsbTransport implements IUsbTransport {
     const rate = this._effectiveRate;
     const bps = 1; // always 8-bit
     const width = 8;
-    const durationS = 1;
-    const totalSamples = rate * durationS;
-    const chunkSamples = Math.max(1, Math.floor(rate * 0.05)); // 50 ms = 50k samples
 
     // Generate one burst of protocol data (~700 samples of UART+I2C+SPI).
     const { samples: burstSamples, dataEndSample: burstLen } = generateLaTestPattern(rate, 1);
-    const burstPeriod = Math.floor(rate * 0.01); // 10ms = 10,000 samples between bursts
+    const totalSamples = burstLen; // capture is only as long as the data
+    const chunkSamples = Math.max(1, Math.min(50, totalSamples)); // 50 samples per chunk = 0.05ms
 
     let emitted = 0;
 
@@ -61,22 +59,7 @@ export class MockUsbTransport implements IUsbTransport {
       }
       const nSamples = endSample - startSample;
       const data = new Uint8Array(nSamples * bps);
-
-      // Inject burst at every burstPeriod boundary within this chunk.
-      for (let period = Math.floor(startSample / burstPeriod);
-           period * burstPeriod < endSample;
-           period++) {
-        const burstStart = period * burstPeriod;
-        const burstEnd = burstStart + burstLen;
-        if (burstEnd > startSample && burstStart < endSample) {
-          const copyStart = Math.max(startSample, burstStart);
-          const copyEnd = Math.min(endSample, burstEnd);
-          const dstOff = (copyStart - startSample) * bps;
-          const srcOff = copyStart - burstStart;
-          const copyLen = (copyEnd - copyStart) * bps;
-          data.set(burstSamples.subarray(srcOff, srcOff + copyLen), dstOff);
-        }
-      }
+      data.set(burstSamples.subarray(startSample, endSample), 0);
 
       emitted = endSample;
       const chunk: UsbDataChunk = {

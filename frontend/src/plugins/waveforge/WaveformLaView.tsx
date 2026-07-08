@@ -388,14 +388,25 @@ export function WaveformLaView(props: Props) {
       try { await historyRef.current.finalizeCapture(id); } catch (e) { console.error("[WaveformLaView] finalize failed", e); }
       const meta = await historyRef.current.getMeta(id);
       if (meta) setCaptureMeta(meta);
+      // Load full capture into memory so overview timeline renders after stop.
+      if (meta && meta.totalSamples <= 2_000_000) {
+        const fullSamples = await historyRef.current.getWindow(id, 0, meta.totalSamples);
+        fullCaptureRef.current = {
+          sampleRate: meta.sampleRate,
+          width: meta.width,
+          samples: fullSamples,
+          source: meta.source,
+          importedAt: meta.importedAt,
+          channelLabels: meta.channelLabels,
+        };
+      }
       liveCaptureIdRef.current = null;
       liveTailRef.current = null;
       liveTailStartRef.current = 0;
       liveTailWriteRef.current = 0;
       liveOverviewWriteRef.current = 0;
-      // Zoom to 50ms to show protocol bursts clearly, pan to start.
-      const stopRate = captureMeta?.sampleRate ?? sampleRate;
-      setZoomSamples(Math.min(Math.floor(stopRate * 0.05), 50_000));
+      // Zoom to full capture so user sees the whole pattern.
+      setZoomSamples(null);
       setPanSample(0);
     }
     setAcquireMode("stopped");
@@ -433,15 +444,15 @@ export function WaveformLaView(props: Props) {
       });
       liveCaptureIdRef.current = id;
       setActiveCaptureId(id);
-      // Clear stale view and pick a live-friendly zoom (~200ms) for protocol detail.
+      // Clear stale view and zoom to show the full pattern (like Pattern button).
       fullCaptureRef.current = null;
       paddedBufferRef.current = null;
       setWindowedCapture(null);
-      setZoomSamples(Math.min(Math.floor(effectiveRate * 0.2), 200_000));
+      setZoomSamples(null); // show full capture — will be clamped to totalSamples
       setPanSample(0);
-      liveOverviewStrideRef.current = Math.max(1, Math.floor(effectiveRate / 2000));
-      // Pre-allocate overview buffer: 1s * 2000 overview-samples/s * bps
-      const overviewTotalBytes = 1 * 2000 * effectiveBps;
+      liveOverviewStrideRef.current = 1; // no downsampling for short captures
+      // Pre-allocate overview buffer: totalSamples * bps (sized conservatively)
+      const overviewTotalBytes = Math.max(2000, effectiveRate * effectiveBps); // generous upper bound
       liveOverviewRef.current = new Uint8Array(overviewTotalBytes);
       liveOverviewWriteRef.current = 0;
       // Pre-allocate tail buffer at max size
