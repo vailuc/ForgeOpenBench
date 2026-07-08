@@ -15,6 +15,29 @@
   - `fetch-fixtures.sh` updated with all new URLs and LIN generation step.
   - `sigrokFixtures.test.ts` now covers all 9 decoder protocols (150 tests).
 
+### Fixed
+- **WaveForge LA — Time Machine appendChunk cache poisoning**
+  - `LaHistoryBuffer.appendChunk` no longer caches RLE-encoded bytes; the hot cache now stores decoded raw sample bytes so `getWindow` returns byte-identical samples immediately after append.
+
+### Changed
+- **WaveForge LA — Time Machine write-behind staging**
+  - New `LaStreamWriter` class stages raw sample bytes in RAM and flushes whole chunks exactly once to `LaHistoryStore`, replacing the previous O(n²) read-modify-write in `appendChunk`.
+  - `LaHistoryBuffer.getMeta` and `getWindow` now include the unstaged live tail of an active stream writer.
+- **WaveForge LA — binary streaming (PR A2)**
+  - `usb_server.py` now sends LA data (direct pyusb and sigrok) as binary WebSocket frames using the existing Rust-frame format, with sample width (8|16) stored in the reserved byte.
+  - `UsbTransport` parses the width from binary LA frames and exposes `supportsBinaryLa`; old bridges that send JSON `usb_data` still work as a fallback.
+- **WaveForge LA — live-to-history DVR wiring (PR A3)**
+  - `WaveformLaView` Run/Single/Stop now drive the USB transport and stream LA data into `LaHistoryBuffer` via `appendChunk`.
+  - Live viewport follows the capture tail while running; Stop unpins the view and the existing pan/zoom + `getWindow` path serves history.
+  - Single mode triggers on the configured edge using `handleLaAcquireMode` and stops after trigger or timeout.
+- **WaveForge LA — retention ring / bounded DVR (PR A4)**
+  - `LaCaptureMeta` now carries `retentionBytes` (default 512 MB), `storedBytes`, and `trimmedBeforeSample`.
+  - `LaHistoryBuffer` evicts oldest chunks after each flush when `storedBytes > retentionBytes`, keeping absolute indexing and clamping `getWindow` / pan to the retained range.
+  - Added an Acquire panel in `WaveformLaView` to set the retention budget and show used bytes plus oldest-retained timestamp.
+- **WaveForge LA — software-only live smoke test**
+  - Added `MockUsbTransport` and a `Simulate` button in `WaveformLaView` so the live capture + retention path can be exercised without hardware.
+  - Refactored `UsbTransport` public live-capture API into `IUsbTransport` so both real and simulated transports share the same interface.
+
 ### Known Limitations
 - CAN decoder lacks bit destuffing — real captures cannot be fully decoded yet (issue #14).
 
