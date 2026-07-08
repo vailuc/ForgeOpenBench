@@ -386,7 +386,16 @@ export function autoDetectLaProtocol(capture: LaCapture): AutoDetectResult {
       const scl = active[i]!;
       const sda = active[j]!;
       const frames = decodeI2C(samples, rate, scl, sda);
-      const score = frames.filter(f => f.type === "start" || f.type === "stop").length * 2 + frames.filter(f => f.type === "byte").length;
+      // Only count bytes that are part of a complete transaction (start → byte → stop).
+      let inTx = false;
+      let completeBytes = 0;
+      let completeStartStop = 0;
+      for (const f of frames) {
+        if (f.type === "start" || f.type === "repeated-start") { inTx = true; completeStartStop++; }
+        else if (f.type === "stop") { inTx = false; completeStartStop++; }
+        else if (f.type === "byte" && inTx) completeBytes++;
+      }
+      const score = completeStartStop * 2 + completeBytes;
       if (score > best.score) {
         best = { tab: "i2c", score, reason: `I2C on D${scl}/D${sda}`, i2c: { scl, sda, addrBits: 7 } };
       }
@@ -406,8 +415,8 @@ export function autoDetectLaProtocol(capture: LaCapture): AutoDetectResult {
   for (const ch of active) {
     for (const baud of CAN_COMMON_BAUDS) {
       const frames = decodeCAN(samples, rate, ch, baud);
-      if (frames.length > best.score) {
-        best = { tab: "can", score: frames.length, reason: `CAN ${baud.toLocaleString()} baud on D${ch}`, can: { ch, baud } };
+      if (frames.length * 5 > best.score) {
+        best = { tab: "can", score: frames.length * 5, reason: `CAN ${baud.toLocaleString()} baud on D${ch}`, can: { ch, baud } };
       }
     }
   }
