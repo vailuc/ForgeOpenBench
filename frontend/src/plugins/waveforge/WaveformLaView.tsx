@@ -393,8 +393,9 @@ export function WaveformLaView(props: Props) {
       liveTailStartRef.current = 0;
       liveTailWriteRef.current = 0;
       liveOverviewWriteRef.current = 0;
-      // Zoom out to show the full capture now that it's finished.
-      setZoomSamples(null);
+      // Zoom to 50ms to show protocol bursts clearly, pan to start.
+      const stopRate = captureMeta?.sampleRate ?? sampleRate;
+      setZoomSamples(Math.min(Math.floor(stopRate * 0.05), 50_000));
       setPanSample(0);
     }
     setAcquireMode("stopped");

@@ -125,7 +125,7 @@ export interface DecoderDefaults {
   lin: { ch: number; baud: number; checksum: "classic" | "enhanced" };
 }
 
-export function inferDecoderDefaults(capture: LaCapture): DecoderDefaults {
+export function inferDecoderDefaults(capture: LaCapture, skipAutoDetect = false): DecoderDefaults {
   const labels = capture.channelLabels ?? [];
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
   const find = (names: string[]) => {
@@ -193,6 +193,24 @@ export function inferDecoderDefaults(capture: LaCapture): DecoderDefaults {
   }
   if (oneWireCh >= 0) {
     return { tab: "onewire", uart: { baud: 115200, ch: uartCh }, i2c: { scl: 1, sda: 2, addrBits: 7 }, spi: { mosi: detected.mosi, miso: detected.miso, sck: detected.sck, cs: cs >= 0 ? cs : 6, mode: 0, bits: 8, csActiveLow: true }, can: canDefaults, onewire: oneWireDefaults, swd: swdDefaults, jtag: jtagDefaults, modbus: modbusDefaults, lin: linDefaults };
+  }
+  // No labels matched — use signal-based auto-detection.
+  if (!skipAutoDetect) {
+    const auto = autoDetectLaProtocol(capture);
+    if (auto.score > 0) {
+      return {
+        tab: auto.tab,
+        uart: auto.uart ?? { baud: 115200, ch: uartCh },
+        i2c: auto.i2c ?? { scl: 1, sda: 2, addrBits: 7 },
+        spi: auto.spi ? { ...auto.spi, csActiveLow: true } : { mosi: detected.mosi, miso: detected.miso, sck: detected.sck, cs: cs >= 0 ? cs : 6, mode: 0, bits: 8, csActiveLow: true },
+        can: auto.can ?? canDefaults,
+        onewire: auto.onewire ?? oneWireDefaults,
+        swd: auto.swd ?? swdDefaults,
+        jtag: auto.jtag ?? jtagDefaults,
+        modbus: auto.modbus ?? modbusDefaults,
+        lin: auto.lin ?? linDefaults,
+      };
+    }
   }
   return { tab: "uart", uart: { baud: estimateUartBaud(capture.samples, capture.sampleRate, uartCh), ch: uartCh }, i2c: { scl: 1, sda: 2, addrBits: 7 }, spi: { mosi: detected.mosi, miso: detected.miso, sck: detected.sck, cs: cs >= 0 ? cs : 6, mode: 0, bits: 8, csActiveLow: true }, can: canDefaults, onewire: oneWireDefaults, swd: swdDefaults, jtag: jtagDefaults, modbus: modbusDefaults, lin: linDefaults };
 }
@@ -292,7 +310,7 @@ export function autoDetectLaProtocol(capture: LaCapture): AutoDetectResult {
   const width = capture.width;
 
   // If the capture has explicit probe labels, use label-based inference first.
-  const labelDefaults = inferDecoderDefaults(capture);
+  const labelDefaults = inferDecoderDefaults(capture, true);
   if (labelDefaults.tab === "i2c" && labelDefaults.i2c) {
     const frames = decodeI2C(samples, rate, labelDefaults.i2c.scl, labelDefaults.i2c.sda);
     const score = frames.filter(f => f.type === "start" || f.type === "stop").length * 2 + frames.filter(f => f.type === "byte").length;
