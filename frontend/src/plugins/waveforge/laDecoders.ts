@@ -405,16 +405,21 @@ function computeChannelProfile(
     intervals.push(transitionSamples[i]! - transitionSamples[i - 1]!);
   }
 
-  // CV (coefficient of variation)
+  // CV (coefficient of variation) — trimmed to exclude idle gaps
   let mean = 0, variance = 0;
   if (intervals.length > 0) {
-    mean = intervals.reduce((a, b) => a + b, 0) / intervals.length;
-    variance = intervals.reduce((a, b) => a + (b - mean) * (b - mean), 0) / intervals.length;
+    // Trimmed CV: exclude intervals > 3× median (idle gaps between transactions)
+    const sorted = [...intervals].sort((a, b) => a - b);
+    const median = sorted[Math.floor(sorted.length / 2)]!;
+    const trimmed = intervals.filter(iv => iv <= median * 3);
+    const useIntervals = trimmed.length >= 3 ? trimmed : intervals;
+    mean = useIntervals.reduce((a, b) => a + b, 0) / useIntervals.length;
+    variance = useIntervals.reduce((a, b) => a + (b - mean) * (b - mean), 0) / useIntervals.length;
   }
   const stdDev = Math.sqrt(variance);
   const cv = mean > 0 ? stdDev / mean : 1;
 
-  const isClock = cv < 0.15 && transitionCount >= 4;
+  const isClock = cv < 0.4 && transitionCount >= 4;
 
   // Symbol time: shortest interval that recurs (min of intervals)
   const symbolTime = intervals.length > 0 ? Math.min(...intervals) : 0;
@@ -586,9 +591,9 @@ function detectSignatures(
 
   // I2C start/stop: SDA falls while SCL high / SDA rises while SCL high
   const clockProfiles = profiles.filter(p => p.isClock);
-  const dataProfiles = profiles.filter(p => !p.isClock && p.idleState === 1);
+  const allActive = profiles.filter(p => p.transitionCount > 0);
   for (const clk of clockProfiles) {
-    for (const sda of dataProfiles) {
+    for (const sda of allActive) {
       if (sda.channel === clk.channel) continue;
       const sdaMask = 1 << sda.channel;
       for (const e of edges) {
