@@ -3,6 +3,8 @@
 > **Your bench. Your browser. Your data.**  
 > A local-first hardware instrumentation workbench that turns a laptop, Raspberry Pi, or single-board computer into a proper electronics lab — no cloud, no telemetry, no subscriptions, no account required. A phone or tablet on the same network can use the web UI as a remote display, but the FOB server must run on a real PC or SBC.
 
+*📡 Standing by — the bench is still warm. [Issue #19](https://github.com/vailuc/ForgeOpenBench/issues/19)*
+
 ---
 
 ## What Is This Thing?
