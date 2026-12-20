@@ -467,7 +467,13 @@ class PokitBridgeServer:
                         raise RuntimeError("Connection failed")
 
                     # Identify device
-                    name = self.client._backend._device_info.get("Name", "Pokit Pro")
+                    # Public API works on every backend; the old
+                    # _backend._device_info lookup only exists on BlueZ and
+                    # raised AttributeError on macOS after a successful connect.
+                    try:
+                        name = self.client.name or "Pokit Pro"
+                    except Exception:
+                        name = "Pokit Pro"
                     self.device_info = {"name": name, "address": address}
                     self._save_config(address, name)
 

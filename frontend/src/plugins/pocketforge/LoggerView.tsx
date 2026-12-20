@@ -79,6 +79,14 @@ export function LoggerView({ bus: _bus, isActive: _isActive }: LoggerViewProps) 
 
   useEffect(() => { handleSaveRef.current = handleSave; }, [handleSave]);
 
+  // Read the latest sample through a ref so the button effect below does not
+  // re-run (status read + button unsubscribe/resubscribe) on every reading.
+  // Over the macOS bridge each GATT read takes ~0.7 s, so re-running per
+  // sample flooded the bridge queue and starved the DSO's Run request.
+  const lastSampleRef = useRef(lastSample);
+  useEffect(() => { lastSampleRef.current = lastSample; }, [lastSample]);
+  const hasSample = !!lastSample;
+
   // Hardware button: save current logger reading on release
   useEffect(() => {
     const t = getSharedTransport();
@@ -92,14 +100,14 @@ export function LoggerView({ bus: _bus, isActive: _isActive }: LoggerViewProps) 
         const ss = new StatusService(t, statusUuid);
         const unsub = await ss.onButtonPress((raw) => {
           const isRelease = raw.length >= 2 && raw[1] === 0x00;
-          if (isRelease && lastSample) void handleSaveRef.current();
+          if (isRelease && lastSampleRef.current) void handleSaveRef.current();
         });
         if (active) buttonUnsubRef.current = unsub;
         else unsub();
       } catch { /* ignore */ }
     })();
     return () => { active = false; buttonUnsubRef.current?.(); buttonUnsubRef.current = null; };
-  }, [lastSample]);
+  }, [hasSample]);
 
   const isRecording = isRunning && !isPaused;
 
