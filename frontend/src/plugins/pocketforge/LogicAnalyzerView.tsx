@@ -5,6 +5,9 @@ import { MeterMode, DsoCommand } from "./types";
 import { useDsoStream } from "./useDsoStream";
 import type { PluginBus } from "../types";
 
+/** DSO range byte for logic levels: 10 V on a Pokit Pro, 6 V on a Pokit Meter; both fit 3.3 V and 5 V logic. */
+const LOGIC_RANGE = 2;
+
 interface LogicAnalyzerViewProps {
   bus?: PluginBus;
   isActive?: boolean;
@@ -146,7 +149,7 @@ export function LogicAnalyzerView({ bus: _bus, isActive: _isActive }: LogicAnaly
     command: DsoCommand.FreeRunning,
     triggerLevel: 0,
     mode: MeterMode.DcVoltage,
-    range: 5,
+    range: LOGIC_RANGE,
     samplingWindowUs: liveWindowMs * 1000,
     numberOfSamples: Math.max(1, Math.min(4096, Math.round(liveWindowMs * 100))),
   }), [liveWindowMs]);
@@ -418,16 +421,18 @@ export function LogicAnalyzerView({ bus: _bus, isActive: _isActive }: LogicAnaly
 
     try {
       const dso = new DsoService(transport);
-      const range = 5;
       const numSamples = 4096;
       const windowMs = 20;
       const windowUs = windowMs * 1000;
 
       const allSamples: number[] = [];
       let actualRate = 0;
+      // Volts per raw sample; the Pokit reports it with each capture.
+      let scale = 0;
 
       const metaUnsub = await dso.onMetadata((meta) => {
         actualRate = meta.samplingRate;
+        if (meta.scale > 0) scale = meta.scale;
         _setSampleRate(actualRate);
       });
 
@@ -439,7 +444,7 @@ export function LogicAnalyzerView({ bus: _bus, isActive: _isActive }: LogicAnaly
         command: DsoCommand.FreeRunning,
         triggerLevel: 0,
         mode: MeterMode.DcVoltage,
-        range,
+        range: LOGIC_RANGE,
         samplingWindowUs: windowUs,
         numberOfSamples: numSamples,
       });
@@ -453,14 +458,14 @@ export function LogicAnalyzerView({ bus: _bus, isActive: _isActive }: LogicAnaly
       await metaUnsub();
       await sampleUnsub();
 
-      if (allSamples.length === 0) {
+      if (allSamples.length === 0 || scale === 0) {
         setStatusText("No samples received — check DSO tab works, then retry");
         setIsCapturing(false);
         return;
       }
 
       const raw = new Float64Array(allSamples.length);
-      for (let i = 0; i < allSamples.length; i++) raw[i] = (allSamples[i] / 32768) * range;
+      for (let i = 0; i < allSamples.length; i++) raw[i] = allSamples[i] * scale;
 
       const signalStats = computeStats(raw);
       setStats(signalStats);

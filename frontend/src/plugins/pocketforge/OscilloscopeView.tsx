@@ -5,11 +5,12 @@ import { BridgeTransport } from "./BridgeTransport";
 import { DsoService, DsoCaptureBuffer } from "./DsoService";
 import { StatusService } from "./StatusService";
 import {
-  MeterMode, DsoCommand, DsoStatus, formatSi, unitForMode, dsoRangesForMode, modeLabel,
+  MeterMode, DsoCommand, DsoStatus, formatSi, unitForMode, dsoRangesForMode, modeLabel, migrateLegacyDsoRange, rangeOrLargest,
   getSwitchPosition, type DsoMetadata,
 } from "./types";
 import { StatusServiceUuids } from "./uuids";
 import { Waveform } from "./Waveform";
+import { usePokitModel } from "./pokitModel";
 import { computeMetrics } from "./waveformMetrics";
 import { toast } from "../../shared/hooks/useToastStore";
 import type { PluginBus } from "../types";
@@ -48,10 +49,21 @@ const WINDOW_PRESETS = [
 
 const DSO_SETTINGS_KEY = "fob_dso_settings";
 
+/** Version of the range table the saved `range` byte refers to (2 = the dokit tables). */
+const RANGE_TABLE_VERSION = 2;
+
 function loadDsoSettings() {
   try {
     const raw = localStorage.getItem(DSO_SETTINGS_KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const saved = JSON.parse(raw);
+      // Ranges saved before the range table was corrected refer to other bytes.
+      if (saved && typeof saved.range === "number" && saved.rangeTable !== RANGE_TABLE_VERSION) {
+        const isVoltage = saved.mode === undefined || saved.mode === MeterMode.DcVoltage || saved.mode === MeterMode.AcVoltage;
+        saved.range = migrateLegacyDsoRange(isVoltage, saved.range);
+      }
+      return saved;
+    }
   } catch { /* ignore */ }
   return null;
 }
@@ -59,9 +71,11 @@ function loadDsoSettings() {
 export function OscilloscopeView({ isActive }: { bus?: PluginBus; isActive?: boolean }) {
   const saved = loadDsoSettings();
   const [connectionState, setConnectionState] = useState<ConnectionState>("disconnected");
+  // Range tables differ between the Pokit Pro and the Pokit Meter.
+  const model = usePokitModel() ?? "pro";
   const [_deviceName, setDeviceName] = useState("");
   const [mode, setMode] = useState<MeterMode>(saved?.mode ?? MeterMode.DcVoltage);
-  const [range, setRange] = useState<number>(saved?.range ?? 5);
+  const [range, setRange] = useState<number>(saved?.range ?? 2); // 10 V on a Pokit Pro, 6 V on a Pokit Meter
   const [triggerLevel, setTriggerLevel] = useState<number>(saved?.triggerLevel ?? 0);
   const [command, setCommand] = useState<DsoCommand>(saved?.command ?? DsoCommand.FreeRunning);
   const [windowMs, setWindowMs] = useState<number>(saved?.windowMs ?? 10);
@@ -78,7 +92,7 @@ export function OscilloscopeView({ isActive }: { bus?: PluginBus; isActive?: boo
   useEffect(() => {
     if (saveSettingsTimerRef.current) clearTimeout(saveSettingsTimerRef.current);
     saveSettingsTimerRef.current = setTimeout(() => {
-      const settings = { mode, range, triggerLevel, command, windowMs, numSamples, continuous, continuousDelayMs, capturesVisible, displayMode, crawlDurationMs, sweepSubMode };
+      const settings = { rangeTable: RANGE_TABLE_VERSION, mode, range, triggerLevel, command, windowMs, numSamples, continuous, continuousDelayMs, capturesVisible, displayMode, crawlDurationMs, sweepSubMode };
       localStorage.setItem(DSO_SETTINGS_KEY, JSON.stringify(settings));
     }, 500);
     return () => { if (saveSettingsTimerRef.current) clearTimeout(saveSettingsTimerRef.current); };
@@ -407,8 +421,10 @@ export function OscilloscopeView({ isActive }: { bus?: PluginBus; isActive?: boo
   }, [gatedDisplayValues, snrActive, calibratedNoise, snrSigma]);
 
   const isVoltage = mode === MeterMode.DcVoltage || mode === MeterMode.AcVoltage;
-  const rangeTable = isVoltage ? dsoRangesForMode(MeterMode.DcVoltage) : dsoRangesForMode(MeterMode.DcCurrent);
-  const rangeLimit = rangeTable.find((r) => r.value === range)?.max ?? Infinity;
+  const rangeTable = dsoRangesForMode(isVoltage ? MeterMode.DcVoltage : MeterMode.DcCurrent, model);
+  // A saved range the connected model does not have (e.g. 400 V on a Pokit Meter): use its largest.
+  const activeRange = rangeOrLargest(rangeTable, range);
+  const rangeLimit = rangeTable.find((r) => r.value === activeRange)?.max ?? Infinity;
   const isClipping = useMemo(() => {
     if (!values.length || !rangeLimit || rangeLimit === Infinity) return false;
     return values.some((v) => Math.abs(v) >= rangeLimit * 0.98);
@@ -607,7 +623,7 @@ export function OscilloscopeView({ isActive }: { bus?: PluginBus; isActive?: boo
         }
       });
 
-      await dso.startDso({ command, triggerLevel, mode, range,
+      await dso.startDso({ command, triggerLevel, mode, range: activeRange,
         samplingWindowUs: Math.round(safeWindowMs * 1000),
         numberOfSamples: samplesToRequest,
       });
@@ -621,7 +637,7 @@ export function OscilloscopeView({ isActive }: { bus?: PluginBus; isActive?: boo
       isStartingRef.current = false;
       if (!hiddenContinuousRef.current) pendingRestartRef.current = false;
     }
-  }, [command, triggerLevel, mode, range, windowMs, numSamples, continuous, continuousDelayMs, capturesVisible]);
+  }, [command, triggerLevel, mode, activeRange, windowMs, numSamples, continuous, continuousDelayMs, capturesVisible]);
 
   useEffect(() => { return () => { stopCapture(); }; }, [stopCapture]);
 
@@ -755,7 +771,7 @@ export function OscilloscopeView({ isActive }: { bus?: PluginBus; isActive?: boo
         </div>
         <div className="flex flex-col gap-1">
           <label className="text-fob-text-dim">Range</label>
-          <select className="bg-fob-surface border border-fob-border rounded px-1 py-0.5 text-fob-text" value={range} onChange={(e) => setRange(Number(e.target.value))}>
+          <select className="bg-fob-surface border border-fob-border rounded px-1 py-0.5 text-fob-text" value={activeRange} onChange={(e) => setRange(Number(e.target.value))}>
             {rangeOptions.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
           </select>
         </div>
