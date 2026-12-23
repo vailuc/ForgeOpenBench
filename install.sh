@@ -122,13 +122,11 @@ esac
 
 # ── 2. Rust DSO capture binary (WaveForge scope mode) ─────────────────────────
 RUST_BIN="$SCRIPT_DIR/server/usb-bridge/hantek-capture/target/release/hantek-capture"
-if [ ! -f "$RUST_BIN" ]; then
-    if command -v cargo &>/dev/null; then
-        info "Building Rust DSO capture binary..."
-        (cd "$SCRIPT_DIR/server/usb-bridge/hantek-capture" && cargo build --release) || warn "Rust build failed — DSO scope mode will not work."
-    else
-        warn "cargo not found and pre-built Rust binary missing — DSO scope mode will not work."
-    fi
+if command -v cargo &>/dev/null; then
+    info "Ensuring Rust DSO capture binary is current..."
+    (cd "$SCRIPT_DIR/server/usb-bridge/hantek-capture" && cargo build --release) || warn "Rust build failed — DSO scope mode will not work."
+elif [ ! -f "$RUST_BIN" ]; then
+    warn "cargo not found and pre-built Rust binary missing — DSO scope mode will not work."
 else
     ok "Rust DSO capture binary present"
 fi
