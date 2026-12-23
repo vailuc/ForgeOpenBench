@@ -396,7 +396,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
         ],
         series: [
           {},
-          { stroke: "#F59E0B", width: 1.5, label: "CH1" },
+          { stroke: "#F59E0B", width: 1.5, label: "CH1", show: ch1Vertical.enabled },
           { stroke: "#60A5FA", width: 1.5, label: "CH2", show: ch2Vertical.enabled },
           { stroke: "#4ADE80", width: 1.5, label: "MATH", show: math.enabled },
         ],
@@ -432,7 +432,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
           ],
           series: [
             {},
-            { stroke: "#F59E0B", width: 1, label: "CH1" },
+            { stroke: "#F59E0B", width: 1, label: "CH1", show: ch1Vertical.enabled },
             { stroke: "#60A5FA", width: 1, label: "CH2", show: ch2Vertical.enabled },
             { stroke: "#4ADE80", width: 1, label: "MATH", show: math.enabled },
           ],
@@ -442,7 +442,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
         overviewPlotRef.current = new uPlot(oOpts, [[], [], [], []], overviewContainer);
       }
     }
-  }, [vpp, ch1Vertical.vDiv, ch2Vertical.vDiv, ch2Vertical.enabled, math.enabled, ch1Vertical.position, ch2Vertical.position, horizontal.position, horizontal.sDiv, viewMode]);
+  }, [vpp, ch1Vertical.vDiv, ch2Vertical.vDiv, ch1Vertical.enabled, ch2Vertical.enabled, math.enabled, ch1Vertical.position, ch2Vertical.position, horizontal.position, horizontal.sDiv, viewMode]);
 
   useEffect(() => {
     const div = plotDivRef.current;
