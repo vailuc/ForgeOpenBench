@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Forge Open Bench launcher — bridge + backend + frontend (all default on)
-# Usage: ./launch.sh [--dev] [--no-bridge] [--no-backend] [--no-frontend] [port]
+# Usage: ./launch.sh [--dev] [--no-bridge] [--no-usb] [--no-backend] [--no-frontend] [port]
 #        ./launch.sh --shutdown
 
 set -euo pipefail
@@ -123,12 +123,12 @@ kill_tree() {
 cleanup() {
     echo "[Forge] Shutting down..."
     # Kill every tracked process and its children
-    for pid in "${PIDS[@]}"; do
+    for pid in ${PIDS[@]+"${PIDS[@]}"}; do
         kill_tree "$pid"
     done
     # Give them a moment, then force-kill any survivors
     sleep 1
-    for pid in "${PIDS[@]}"; do
+    for pid in ${PIDS[@]+"${PIDS[@]}"}; do
         if kill -0 "$pid" 2>/dev/null; then
             kill -9 "$pid" 2>/dev/null || true
             # Also nuke any remaining children
@@ -137,7 +137,10 @@ cleanup() {
     done
     wait 2>/dev/null || true
 }
-trap cleanup EXIT INT TERM
+# Clean up exactly once, on exit; Ctrl+C and SIGTERM just exit.
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 trap '' HUP
 
 kill_stale() {
@@ -198,17 +201,26 @@ if [ "$USE_FRONTEND" = true ]; then
     start_bg "frontend dev server" "logs/frontend.log" bash -c "cd '$SCRIPT_DIR/frontend' && npm run dev"
 fi
 
-# Wait for any background job to finish; if one dies, the launcher exits.
-set +e  # disable errexit inside the loop — a background job failing must not kill the launcher
-# Ctrl+C triggers the INT trap, which kills the whole tree.
-while [ ${#PIDS[@]} -gt 0 ]; do
-    wait -n 2>/dev/null || true
-    # Remove dead PIDs from the array so we don't try to kill them again
-    new_pids=()
-    for pid in "${PIDS[@]}"; do
-        if kill -0 "$pid" 2>/dev/null; then
-            new_pids+=("$pid")
-        fi
+# The services were started with SIGHUP ignored (see trap above), so they keep
+# running if the terminal is closed. From then on a hangup only means the
+# terminal is gone: send the launcher's own messages to logs/launcher.log,
+# because writing them to the dead terminal can hang bash (seen with macOS
+# /bin/bash 3.2 when the services were later stopped with --shutdown).
+trap 'exec >>"$LOG_DIR/launcher.log" 2>&1; echo "[Forge] Terminal closed $(date "+%F %T"); services keep running"' HUP
+
+# Stay in the foreground until every service has exited, or until Ctrl+C /
+# SIGTERM run the cleanup trap. Plain `wait` blocks without using CPU and works
+# in every bash (`wait -n` needs bash >= 4.3; on macOS's /bin/bash 3.2 it failed
+# instantly and the old loop spun at ~100% CPU). A handled signal makes `wait`
+# return early, so wait again while any service is still running.
+set +e  # a service exiting with an error must not abort the launcher
+services_running() {
+    local pid
+    for pid in ${PIDS[@]+"${PIDS[@]}"}; do
+        kill -0 "$pid" 2>/dev/null && return 0
     done
-    PIDS=("${new_pids[@]}")
+    return 1
+}
+while services_running; do
+    wait
 done
