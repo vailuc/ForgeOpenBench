@@ -159,31 +159,60 @@ export const PokitProRanges = {
   ] as RangeOption[],
 } as const;
 
-export const DsoRanges = {
+/**
+ * Pokit Meter range tables (range byte -> label/max), from dokit's
+ * PokitMeter::VoltageRange / CurrentRange / ResistanceRange. The Meter has no
+ * capacitance mode.
+ */
+export const PokitMeterRanges = {
   voltage: [
-    { value: 0, label: "10 mV", max: 0.01 },
-    { value: 1, label: "50 mV", max: 0.05 },
-    { value: 2, label: "250 mV", max: 0.25 },
-    { value: 3, label: "1 V", max: 1 },
-    { value: 4, label: "2 V", max: 2 },
-    { value: 5, label: "10 V", max: 10 },
-    { value: 6, label: "30 V", max: 30 },
-    { value: 7, label: "60 V", max: 60 },
-    { value: 8, label: "125 V", max: 125 },
-    { value: 9, label: "200 V", max: 200 },
+    { value: 0, label: "300 mV", max: 0.3 },
+    { value: 1, label: "2 V", max: 2 },
+    { value: 2, label: "6 V", max: 6 },
+    { value: 3, label: "12 V", max: 12 },
+    { value: 4, label: "30 V", max: 30 },
+    { value: 5, label: "60 V", max: 60 },
   ] as RangeOption[],
   current: [
-    { value: 0, label: "10 µA", max: 10e-6 },
-    { value: 1, label: "100 µA", max: 100e-6 },
-    { value: 2, label: "500 µA", max: 0.0005 },
-    { value: 3, label: "2 mA", max: 0.002 },
-    { value: 4, label: "10 mA", max: 0.01 },
-    { value: 5, label: "125 mA", max: 0.125 },
-    { value: 6, label: "300 mA", max: 0.3 },
-    { value: 7, label: "1 A", max: 1 },
-    { value: 8, label: "2 A", max: 2 },
+    { value: 0, label: "10 mA", max: 0.01 },
+    { value: 1, label: "30 mA", max: 0.03 },
+    { value: 2, label: "150 mA", max: 0.15 },
+    { value: 3, label: "300 mA", max: 0.3 },
+    { value: 4, label: "2 A", max: 2 },
+  ] as RangeOption[],
+  resistance: [
+    { value: 0, label: "160 Ω", max: 160 },
+    { value: 1, label: "330 Ω", max: 330 },
+    { value: 2, label: "890 Ω", max: 890 },
+    { value: 3, label: "1.5 kΩ", max: 1.5e3 },
+    { value: 4, label: "10 kΩ", max: 10e3 },
+    { value: 5, label: "100 kΩ", max: 100e3 },
+    { value: 6, label: "470 kΩ", max: 470e3 },
+    { value: 7, label: "1 MΩ", max: 1e6 },
   ] as RangeOption[],
 } as const;
+
+/** The two Pokit models. Detected per connection in pokitModel.ts. */
+export type PokitModel = "pro" | "meter";
+
+/**
+ * Settings saved before the DSO range table was corrected used made-up range
+ * bytes (e.g. "10 V" was byte 5, which is 125 V on a Pokit Pro). Maps an old
+ * byte to the Pokit Pro byte for the same or next larger range.
+ */
+export function migrateLegacyDsoRange(isVoltage: boolean, oldByte: number): number {
+  // old voltage: 10mV 50mV 250mV 1V 2V 10V 30V 60V 125V 200V
+  const voltage = [0, 0, 0, 1, 1, 2, 3, 4, 5, 6];
+  // old current: 10µA 100µA 500µA 2mA 10mA 125mA 300mA 1A 2A
+  const current = [0, 0, 0, 1, 2, 3, 4, 5, 5];
+  const table = isVoltage ? voltage : current;
+  return table[oldByte] ?? (isVoltage ? 2 : 0);
+}
+
+/** The range in `table` with this byte, or the largest one if the model has no such range. */
+export function rangeOrLargest(table: readonly RangeOption[], byte: number): number {
+  return table.some((r) => r.value === byte) ? byte : table[table.length - 1]?.value ?? byte;
+}
 
 export const AUTO_RANGE_OPTION: RangeOption = {
   value: AUTO_RANGE,
@@ -191,36 +220,32 @@ export const AUTO_RANGE_OPTION: RangeOption = {
   max: 0,
 };
 
-/** Returns the range table appropriate for a measurement mode (Pokit Pro). */
-export function rangesForMode(mode: MeterMode): RangeOption[] {
+/** Multimeter range table for a mode on the given model (Pokit Pro if unknown). */
+export function rangesForMode(mode: MeterMode, model: PokitModel = "pro"): RangeOption[] {
+  const ranges = model === "meter" ? PokitMeterRanges : PokitProRanges;
   switch (mode) {
     case MeterMode.DcVoltage:
     case MeterMode.AcVoltage:
-      return PokitProRanges.voltage;
+      return ranges.voltage;
     case MeterMode.DcCurrent:
     case MeterMode.AcCurrent:
-      return PokitProRanges.current;
+      return ranges.current;
     case MeterMode.Resistance:
-      return PokitProRanges.resistance;
+      return ranges.resistance;
     case MeterMode.Capacitance:
-      return PokitProRanges.capacitance;
+      return model === "pro" ? PokitProRanges.capacitance : [];
     default:
       return [];
   }
 }
 
-/** Returns the DSO range table appropriate for a measurement mode. */
-export function dsoRangesForMode(mode: MeterMode): RangeOption[] {
-  switch (mode) {
-    case MeterMode.DcVoltage:
-    case MeterMode.AcVoltage:
-      return DsoRanges.voltage;
-    case MeterMode.DcCurrent:
-    case MeterMode.AcCurrent:
-      return DsoRanges.current;
-    default:
-      return [];
-  }
+/**
+ * DSO range table for a mode. The DSO uses the same range bytes as the
+ * multimeter (dokit), in voltage and current modes only, without auto-range.
+ */
+export function dsoRangesForMode(mode: MeterMode, model: PokitModel = "pro"): RangeOption[] {
+  const voltageOrCurrent = [MeterMode.DcVoltage, MeterMode.AcVoltage, MeterMode.DcCurrent, MeterMode.AcCurrent];
+  return voltageOrCurrent.includes(mode) ? rangesForMode(mode, model) : [];
 }
 
 /** Base SI unit for a mode (used by the value formatter). */
