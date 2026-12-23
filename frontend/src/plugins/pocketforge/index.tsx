@@ -6,6 +6,7 @@ import { MultimeterView } from "./MultimeterView";
 import { OscilloscopeView } from "./OscilloscopeView";
 import { LoggerView } from "./LoggerView";
 import { LogicAnalyzerView } from "./LogicAnalyzerView";
+import { POKIT_MODEL_NAMES, usePokitModel } from "./pokitModel";
 import { getSharedTransport, setSharedTransport } from "./sharedTransport";
 import { BleTransport } from "./BleTransport";
 import { BridgeTransport } from "./BridgeTransport";
@@ -55,6 +56,7 @@ function ConnectionStatus() {
   const { connectionState, deviceName } = useConnectionState();
   const isConnected = connectionState === "connected";
   const isConnecting = connectionState === "connecting";
+  const model = usePokitModel();
 
   if (!isConnected && !isConnecting) return null;
 
@@ -68,6 +70,7 @@ function ConnectionStatus() {
       }`}>
         {isConnected ? (deviceName || "Connected") : "Connecting…"}
       </span>
+      {model && <span className="text-xs font-mono text-fob-text-dim" title="Detected Pokit model">{POKIT_MODEL_NAMES[model]}</span>}
     </div>
   );
 }

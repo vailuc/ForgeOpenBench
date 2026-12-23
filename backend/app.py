@@ -761,7 +761,7 @@ async def read_note(name: str):
     return {"name": path.stem, "content": path.read_text(encoding="utf-8")}
 
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 class NotePayload(BaseModel):
     content: str
@@ -793,11 +793,13 @@ async def delete_note(name: str):
 
 # ── Capture / Data logging ─────────────────────────────────────────────────
 class CapturePayload(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     plugin: str
     name: str | None = None
     timestamp: float
-    value: Any          # scalar float OR array (DSO/logic waveforms)
-    unit: str
+    value: Any = None   # scalar float, array, text, or omitted for structured payloads
+    unit: str | None = None
     meta: dict | None = None
 
 
@@ -831,17 +833,12 @@ async def save_capture(payload: CapturePayload):
     capture_dir = project_dir / "captures"
     capture_dir.mkdir(parents=True, exist_ok=True)
 
-    filename = f"{payload.plugin}_{int(payload.timestamp * 1000)}.json"
+    filename = f"{_safe_name(payload.plugin)}_{int(payload.timestamp * 1000)}.json"
     path = capture_dir / filename
+    record = payload.model_dump(exclude_none=True)
+    record.setdefault("meta", {})
     path.write_text(
-        json.dumps({
-            "plugin": payload.plugin,
-            "name": payload.name,
-            "timestamp": payload.timestamp,
-            "value": payload.value,
-            "unit": payload.unit,
-            "meta": payload.meta or {},
-        }, indent=2),
+        json.dumps(record, indent=2),
         encoding="utf-8",
     )
     return {"ok": True, "file": filename}

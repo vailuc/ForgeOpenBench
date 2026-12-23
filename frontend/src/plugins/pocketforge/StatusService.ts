@@ -5,7 +5,7 @@
 
 import type { IPokitConnection } from "./BleTransport";
 import { ByteReader, formatMac } from "./codec";
-import { StatusServiceUuids } from "./uuids";
+import { DeviceInformationUuids, StatusServiceUuids } from "./uuids";
 import {
   BatteryStatus,
   DeviceStatusCode,
@@ -39,8 +39,9 @@ export class StatusService {
     const samplingBufferSize = r.u16();
     const capabilityMask = r.u16();
     const macAddress = formatMac(r.bytes(6));
+    const majorMinor = `${fwMajor}.${fwMinor}`;
     return {
-      firmwareVersion: `${fwMajor}.${fwMinor}`,
+      firmwareVersion: fullFirmwareVersion(majorMinor, await this.readFirmwareRevision()),
       maximumVoltage,
       maximumCurrent,
       maximumResistance,
@@ -49,6 +50,21 @@ export class StatusService {
       capabilityMask,
       macAddress,
     };
+  }
+
+  /**
+   * Firmware Revision String from the standard Device Information service
+   * (e.g. "2.0.8"), or null when the device or transport does not offer it.
+   * Optional extra detail, so any failure is swallowed.
+   */
+  async readFirmwareRevision(): Promise<string | null> {
+    try {
+      const { service, characteristics } = DeviceInformationUuids;
+      const view = await this.transport.readCharacteristic(service, characteristics.firmwareRevision);
+      return new TextDecoder().decode(view);
+    } catch {
+      return null;
+    }
   }
 
   private parseStatus(view: DataView): DeviceStatus {
@@ -115,4 +131,20 @@ export class StatusService {
       handler(bytes);
     });
   }
+}
+
+/**
+ * Pick the most precise firmware version available.
+ *
+ * The Status service only reports major.minor ("2.0"). The Device Information
+ * service usually has the full version ("2.0.8"). Use the full string only
+ * when it is a plain dotted version that agrees with major.minor, so an
+ * unexpected or garbled value never replaces the known-good one.
+ */
+export function fullFirmwareVersion(majorMinor: string, revision: string | null): string {
+  // Drop trailing NUL padding and whitespace some devices add to BLE strings.
+  const text = (revision ?? "").replace(/\0+$/, "").trim();
+  const isDottedVersion = /^\d+(\.\d+)+$/.test(text);
+  const agrees = text === majorMinor || text.startsWith(`${majorMinor}.`);
+  return isDottedVersion && agrees ? text : majorMinor;
 }

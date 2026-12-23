@@ -467,7 +467,13 @@ class PokitBridgeServer:
                         raise RuntimeError("Connection failed")
 
                     # Identify device
-                    name = self.client._backend._device_info.get("Name", "Pokit Pro")
+                    # Public API works on every backend; the old
+                    # _backend._device_info lookup only exists on BlueZ and
+                    # raised AttributeError on macOS after a successful connect.
+                    try:
+                        name = self.client.name or "Pokit Pro"
+                    except Exception:
+                        name = "Pokit Pro"
                     self.device_info = {"name": name, "address": address}
                     self._save_config(address, name)
 
@@ -697,14 +703,15 @@ class PokitBridgeServer:
     # ── Helper: resolve characteristic ──────────────────────────────────────
     async def _get_characteristic(self, service_uuid: str, char_uuid: str):
         # bleak 3.x: services are auto-cached, use client.services
-        if self.client.services:
-            svc = self.client.services.get_service(service_uuid)
-            if svc:
-                for char in svc.characteristics:
-                    if str(char.uuid).lower() == char_uuid.lower():
-                        return char
-        # bleak 3.x accepts UUID strings directly for all GATT ops
-        return char_uuid
+        if not self.client.services:
+            raise ValueError("GATT services not discovered")
+        svc = self.client.services.get_service(service_uuid)
+        if not svc:
+            raise ValueError(f"Service not found: {service_uuid}")
+        for char in svc.characteristics:
+            if str(char.uuid).lower() == char_uuid.lower():
+                return char
+        raise ValueError(f"Characteristic not found: {char_uuid} in service {service_uuid}")
 
     # ── Auto-reconnect ──────────────────────────────────────────────────────
     def _start_reconnect(self, address: str) -> None:

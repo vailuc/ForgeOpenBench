@@ -160,6 +160,43 @@ describe("BridgeTransport", () => {
       expect(ctrl.subscriptions.has("char1")).toBe(false);
       expect(ctrl.rpcCounts.get("gatt_unsubscribe")).toBe(1);
     });
+
+    it("fans notifications out to every subscriber on a shared characteristic", async () => {
+      const first: DataView[] = [];
+      const second: DataView[] = [];
+      const unsubFirst = await transport.subscribeCharacteristic(
+        "svc",
+        "shared-char",
+        (dv) => first.push(dv)
+      );
+      const unsubSecond = await transport.subscribeCharacteristic(
+        "svc",
+        "shared-char",
+        (dv) => second.push(dv)
+      );
+
+      ctrl.serverSend({
+        type: "gatt_notification",
+        characteristic: "shared-char",
+        data: "3q0=",
+      });
+
+      expect(first).toHaveLength(1);
+      expect(second).toHaveLength(1);
+
+      await unsubFirst();
+      ctrl.serverSend({
+        type: "gatt_notification",
+        characteristic: "shared-char",
+        data: "3q0=",
+      });
+
+      expect(first).toHaveLength(1);
+      expect(second).toHaveLength(2);
+
+      await unsubSecond();
+      expect(ctrl.subscriptions.has("shared-char")).toBe(false);
+    });
   });
 
   describe("error handling", () => {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useCallback, useState } from "react";
 import { getSharedTransport } from "./sharedTransport";
+import type { IPokitConnection } from "./BleTransport";
 import { StatusService } from "./StatusService";
 import { formatSi } from "./types";
 import { StatusServiceUuids } from "./uuids";
@@ -79,10 +80,42 @@ export function LoggerView({ bus: _bus, isActive: _isActive }: LoggerViewProps) 
 
   useEffect(() => { handleSaveRef.current = handleSave; }, [handleSave]);
 
+  // Read the latest sample through a ref so the button effect below does not
+  // re-run (status read + button unsubscribe/resubscribe) on every reading.
+  // Over the macOS bridge each GATT read takes ~0.7 s, so re-running per
+  // sample flooded the bridge queue and starved the DSO's Run request.
+  const lastSampleRef = useRef(lastSample);
+  useEffect(() => { lastSampleRef.current = lastSample; }, [lastSample]);
+
+  const [connectedTransport, setConnectedTransport] = useState<IPokitConnection | null>(() => {
+    const t = getSharedTransport();
+    return t?.isConnected ? t : null;
+  });
+  useEffect(() => {
+    let removeListener: (() => void) | null = null;
+    let listened: IPokitConnection | null = null;
+    const sync = () => {
+      const t = getSharedTransport();
+      if (t !== listened) {
+        removeListener?.();
+        listened = t;
+        removeListener = t?.onConnectionChange(() => {
+          const current = getSharedTransport();
+          setConnectedTransport(current?.isConnected ? current : null);
+        }) ?? null;
+      }
+      const next = t?.isConnected ? t : null;
+      setConnectedTransport((previous) => (previous === next ? previous : next));
+    };
+    sync();
+    const timer = setInterval(sync, 500);
+    return () => { clearInterval(timer); removeListener?.(); };
+  }, []);
+
   // Hardware button: save current logger reading on release
   useEffect(() => {
-    const t = getSharedTransport();
-    if (!t || !t.isConnected) return;
+    const t = connectedTransport;
+    if (!t) return;
     let active = true;
     (async () => {
       try {
@@ -92,14 +125,14 @@ export function LoggerView({ bus: _bus, isActive: _isActive }: LoggerViewProps) 
         const ss = new StatusService(t, statusUuid);
         const unsub = await ss.onButtonPress((raw) => {
           const isRelease = raw.length >= 2 && raw[1] === 0x00;
-          if (isRelease && lastSample) void handleSaveRef.current();
+          if (isRelease && lastSampleRef.current) void handleSaveRef.current();
         });
         if (active) buttonUnsubRef.current = unsub;
         else unsub();
       } catch { /* ignore */ }
     })();
     return () => { active = false; buttonUnsubRef.current?.(); buttonUnsubRef.current = null; };
-  }, [lastSample]);
+  }, [connectedTransport]);
 
   const isRecording = isRunning && !isPaused;
 

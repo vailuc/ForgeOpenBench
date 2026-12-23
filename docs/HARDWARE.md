@@ -23,7 +23,7 @@
 
 **Linux (Arch)** is the only platform tested and proven for daily use. The install script is written to also detect Debian, Ubuntu, Raspberry Pi OS, macOS, and Windows-like environments, but those have not been validated by the project yet.
 
-**macOS** is expected to work for Web Bluetooth and the Python BLE bridge, but it has not been tested.
+**macOS**: PocketForge (meter, data logger, scope) has been tested with a Pokit Pro (firmware 2.0.8) over the Python BLE bridge on macOS 14.5 (Apple Silicon, Chrome). Web Bluetooth on macOS and the Hantek/USB path have not been tested yet.
 
 **Windows** and **WSL** are expected to work, but USB device pass-through (especially for Hantek / FX2 logic analyzers) can be tricky. Community feedback is welcome.
 
