@@ -5,6 +5,8 @@
 
 *📡 Standing by — the bench is still warm. [Issue #19](https://github.com/vailuc/ForgeOpenBench/issues/19)*
 
+*🌊 The wave is growing ever stronger. The surfing season is almost upon us...*
+
 ---
 
 ## What Is This Thing?
@@ -25,7 +27,7 @@ FOB is the *"now what."*
 | Plugin | What It Does | The Vibe |
 |---|---|---|
 | **PocketForge** | Connect a Pokit Pro or Pokit Meter over Bluetooth. Real-time multimeter, data logger, and a 1-channel oscilloscope (Pokit Pro) with CRT-style phosphor persistence, REL/GATE/SNR math, and Vpp/Freq/RMS overlays. | Your pocket multimeter just became a bench scope. |
-| **WaveForge** | Hook up a Hantek 6022BL. **DSO mode:** 2-channel oscilloscope with live capture, Autoset, FFT with peak markers, XY mode, digital phosphor with intensity control, draggable A/B cursors, reference waveforms, math channel, measurements panel, named presets, CSV/PNG export. **LA mode:** 16-channel logic analyzer with live rolling capture, draggable cursors, pan/zoom, and protocol decoders for UART, I2C, SPI, CAN, 1-Wire, SWD, JTAG, and Modbus/RS-485 (all extracted to tested pure-function modules). **Time Machine:** persistent chunked history buffer (IndexedDB + RLE) lets you import multi-million-sample captures and scrub without loading them all into RAM. **Decode UX:** packet overlays rendered directly on the waveform, a synchronized bottom ticket strip, clickable packets that center the viewport, and lazy prev/next frame navigation across every decoder. Auto-detect picks the protocol and channels for you. CSV export and a synthetic test pattern included. | PulseView, but it does not make your CPU cry. |
+| **WaveForge** | Hook up a Hantek 6022BL. **DSO mode:** 2-channel oscilloscope with live capture, Autoset, FFT with peak markers, XY mode, digital phosphor with intensity control, draggable A/B cursors, reference waveforms, math channel, measurements panel, named presets, CSV/PNG export. **LA mode:** 16-channel logic analyzer with live rolling capture, draggable cursors, pan/zoom, and protocol decoders for UART, I2C, SPI, CAN, 1-Wire, SWD, JTAG, and Modbus/RS-485 (all extracted to tested pure-function modules). **Time Machine:** persistent chunked history buffer (IndexedDB + RLE) lets you import multi-million-sample captures and scrub without loading them all into RAM. **Decode UX:** packet overlays rendered directly on the waveform, a synchronized bottom ticket strip, clickable packets that center the viewport, and lazy prev/next frame navigation across every decoder. Auto-detect identifies protocols and channels for you — even several protocols in one capture, scored and one-click applicable. CSV export and a synthetic test pattern included. | PulseView, but it does not make your CPU cry. |
 | **LensForge** | Point any USB or IP camera at your board. Multi-pane live video with per-pane focus/exposure controls, SVG annotation layers (crosshair, grid, reticle), one-click snapshots, and video recording into your project folder. | Your USB camera is now a lab microscope with markup. |
 | **NoteForge** | Write markdown project notes with wiki-links (`[[Like This]]`), full-text search, canvas snapshot embeds, and auto-generated project READMEs. Think Obsidian, but it knows what hardware you just captured. | Engineering notebook that auto-links your captures. |
 | **Dashboard** | Project switcher, hardware health at a glance, template-based project creation, and one-click `.zip` export. | The home screen your bench deserves. |
@@ -80,7 +82,7 @@ cd ForgeOpenBench
 chmod +x install.sh && ./install.sh
 ```
 
-`install.sh` is idempotent. It detects your OS (Debian, Ubuntu, Arch, macOS, Raspberry Pi OS), installs Node.js, Python, sigrok-cli, sets up a udev rule for the Hantek, creates a Python virtual environment, installs npm packages, and offers to make a `.desktop` launcher. **Continuous integration and daily use are currently verified only on Arch Linux.** Other distros and macOS/Windows (including WSL) are expected to work but remain to be fully tested and proven by the community.
+`install.sh` is idempotent. It detects your OS (Debian, Ubuntu, Arch, macOS, Raspberry Pi OS), installs Node.js, Python, sigrok-cli, sets up a udev rule for the Hantek, creates a Python virtual environment, installs npm packages, and offers to make a `.desktop` launcher. **Daily use is verified by the project on Arch Linux.** macOS is community-verified for Pokit workflows over the Python bridge, and the launcher runs on macOS's stock bash 3.2. Other distros and Windows/WSL remain community territory.
 
 > **udev / USB permissions:** The install script copies `99-waveforge.rules` to `/etc/udev/rules.d/` and sets `MODE="0666"`, so the device is accessible by any user. The rules also reference `GROUP="plugdev"`; if your distro (e.g. Arch) does not have that group, the script creates it and adds you to it. Being in both `plugdev` and `uucp` is fine and does not conflict. You may need to log out and back in for the group change to take effect.
 >
