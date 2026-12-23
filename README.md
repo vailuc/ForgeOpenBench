@@ -147,7 +147,7 @@ All WebSocket URLs resolve dynamically from `window.location.hostname`. This mea
 | Mode | Stack | Best For |
 |---|---|---|
 | **Web Bluetooth** | Chrome → BlueZ | macOS and Windows via browser; quick pairing, no Python dependencies. Linux is the only platform tested and proven. |
-| **Python Bridge** | `bleak` → BlueZ → WebSocket | Linux. Bypasses Chromium's 135–150 ms BlueZ notification batching. |
+| **Python Bridge** | `bleak` → BlueZ / CoreBluetooth → WebSocket | Linux; also tested on macOS with a Pokit Pro. Bypasses Chromium's 135–150 ms BlueZ notification batching. |
 
 The Python bridge is a small `bleak` WebSocket server. It exists solely because Chromium on Linux batches BLE notifications into 150 ms chunks, which makes a live DSO trace look like a slideshow. The bridge delivers notifications as fast as the hardware emits them. You switch transports in the footer bar with one click.
 
@@ -192,7 +192,7 @@ ForgeOpenBench/
 
 **Do I need to know Python?** Only if you want to hack on the backend or write automation scripts. The install script handles Python for you.
 
-**Do I need Linux?** No, but Linux is the only platform tested and proven day-to-day. macOS and Windows (including WSL) are expected to work, but the project has not yet validated them. If you get them running, PRs and issue reports are welcome.
+**Do I need Linux?** No, but Linux is the only platform tested and proven day-to-day. PocketForge has been tested on macOS with a Pokit Pro over the Python bridge. Windows (including WSL) and the rest of macOS are expected to work, but the project has not yet validated them. If you get them running, PRs and issue reports are welcome.
 
 **Is my data safe?** Yes. FOB is local-first. Your captures live in `Projects/`. Your notes live in `Projects/<name>/README.md`. No cloud. No telemetry. No account. You can run it on an air-gapped machine with no network at all.
 

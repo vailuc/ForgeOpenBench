@@ -15,6 +15,18 @@ export const StandardUuids = {
   battery: 0x180f,
 } as const;
 
+/**
+ * Standard Device Information service, in the full 128-bit form so the same
+ * strings work over Web Bluetooth and the Python bridge (bleak).
+ */
+export const DeviceInformationUuids = {
+  service: "0000180a-0000-1000-8000-00805f9b34fb",
+  characteristics: {
+    /** Firmware Revision String, e.g. "2.0.8" (more precise than the Status service's "2.0"). */
+    firmwareRevision: "00002a26-0000-1000-8000-00805f9b34fb",
+  },
+} as const;
+
 /** `Pokit Status` service — also used to detect/identify a Pokit device. */
 export const StatusServiceUuids = {
   /** Pokit Meter status service. */
