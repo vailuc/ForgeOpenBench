@@ -697,14 +697,15 @@ class PokitBridgeServer:
     # ── Helper: resolve characteristic ──────────────────────────────────────
     async def _get_characteristic(self, service_uuid: str, char_uuid: str):
         # bleak 3.x: services are auto-cached, use client.services
-        if self.client.services:
-            svc = self.client.services.get_service(service_uuid)
-            if svc:
-                for char in svc.characteristics:
-                    if str(char.uuid).lower() == char_uuid.lower():
-                        return char
-        # bleak 3.x accepts UUID strings directly for all GATT ops
-        return char_uuid
+        if not self.client.services:
+            raise ValueError("GATT services not discovered")
+        svc = self.client.services.get_service(service_uuid)
+        if not svc:
+            raise ValueError(f"Service not found: {service_uuid}")
+        for char in svc.characteristics:
+            if str(char.uuid).lower() == char_uuid.lower():
+                return char
+        raise ValueError(f"Characteristic not found: {char_uuid} in service {service_uuid}")
 
     # ── Auto-reconnect ──────────────────────────────────────────────────────
     def _start_reconnect(self, address: str) -> None:
