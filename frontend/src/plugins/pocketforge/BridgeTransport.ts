@@ -12,7 +12,7 @@ interface WsMsg {
 export class BridgeTransport implements IPokitConnection {
   private ws: WebSocket | null = null;
   private listeners = new Set<ConnectionListener>();
-  private notifyHandlers = new Map<string, NotifyHandler>(); // char_uuid -> handler
+  private notifyHandlers = new Map<string, NotifyHandler[]>(); // char_uuid -> handlers
   private subscriptionCounts = new Map<string, number>(); // char_uuid -> refcount
   private pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private _deviceName = "";
@@ -92,15 +92,17 @@ export class BridgeTransport implements IPokitConnection {
     if (type === "gatt_notification") {
       const charUuid = msg.characteristic as string;
       const b64 = msg.data as string;
-      const handler = this.notifyHandlers.get(charUuid);
+      const handlers = this.notifyHandlers.get(charUuid);
       // DIAG: log every 10th notification so we can see if WS delivery stops
       this._notifyCount++;
       if (this._notifyCount % 10 === 1) {
-        console.debug(`[BridgeTransport] notify #${this._notifyCount} char=${charUuid.slice(0, 8)} handler=${!!handler}`);
+        console.debug(`[BridgeTransport] notify #${this._notifyCount} char=${charUuid.slice(0, 8)} handlers=${handlers?.length ?? 0}`);
       }
-      if (handler) {
+      if (handlers?.length) {
         const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-        handler(new DataView(bytes.buffer));
+        for (const handler of [...handlers]) {
+          handler(new DataView(bytes.buffer));
+        }
       }
       return;
     }
@@ -303,7 +305,9 @@ export class BridgeTransport implements IPokitConnection {
     charUuid: string,
     handler: NotifyHandler,
   ): Promise<() => Promise<void>> {
-    this.notifyHandlers.set(charUuid, handler);
+    const handlers = this.notifyHandlers.get(charUuid) ?? [];
+    handlers.push(handler);
+    this.notifyHandlers.set(charUuid, handlers);
     const count = this.subscriptionCounts.get(charUuid) || 0;
     this.subscriptionCounts.set(charUuid, count + 1);
     if (count === 0) {
@@ -311,6 +315,12 @@ export class BridgeTransport implements IPokitConnection {
       await this.rpc("gatt_subscribe", { service: serviceUuid, characteristic: charUuid });
     }
     return async () => {
+      const currentHandlers = this.notifyHandlers.get(charUuid);
+      if (currentHandlers) {
+        const index = currentHandlers.indexOf(handler);
+        if (index >= 0) currentHandlers.splice(index, 1);
+        if (currentHandlers.length === 0) this.notifyHandlers.delete(charUuid);
+      }
       const newCount = (this.subscriptionCounts.get(charUuid) || 1) - 1;
       if (newCount <= 0) {
         this.subscriptionCounts.delete(charUuid);
