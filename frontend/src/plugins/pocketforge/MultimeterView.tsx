@@ -8,7 +8,7 @@ import {
   getSwitchPosition, rangesForMode, AUTO_RANGE,
   type MeterReading, type DeviceStatus, type DeviceCharacteristics,
 } from "./types";
-import { StatusServiceUuids } from "./uuids";
+import { detectPokitModel, statusServiceUuid, usePokitModel } from "./pokitModel";
 import { Readout } from "./Readout";
 import { ModeBar } from "./ModeBar";
 import { toast } from "../../shared/hooks/useToastStore";
@@ -104,6 +104,8 @@ export function MultimeterView({ bus, isActive }: { bus?: PluginBus; isActive?: 
   const switchMismatchRef = useRef(false);
 
   const connected = connectionState === "connected";
+  // Range tables differ between the Pokit Pro and the Pokit Meter.
+  const model = usePokitModel() ?? "pro";
 
   // Bridge connection state to main UI
   useEffect(() => {
@@ -343,10 +345,7 @@ export function MultimeterView({ bus, isActive }: { bus?: PluginBus; isActive?: 
     // saturating the Pokit Pro ATT bearer (concurrent GATT ops lock up firmware)
     (async () => {
       try {
-        let statusUuid: string = StatusServiceUuids.pokitPro;
-        try { await t.readCharacteristic(statusUuid, StatusServiceUuids.characteristics.status); }
-        catch { statusUuid = StatusServiceUuids.pokitMeter; }
-        const ss = new StatusService(t, statusUuid);
+        const ss = new StatusService(t, statusServiceUuid(await detectPokitModel(t)));
         const chars = await ss.readDeviceCharacteristics();
         setCharacteristics(chars);
         await new Promise((r) => setTimeout(r, 80));
@@ -613,8 +612,8 @@ export function MultimeterView({ bus, isActive }: { bus?: PluginBus; isActive?: 
     return items;
   }, [stats, mode, unit, tareActive, tareLiveStats]);
 
-  const currentRangeLabel = useMemo(() => { if (range === AUTO_RANGE) return "Auto"; const r = rangesForMode(mode).find((x) => x.value === range); return r?.label ?? "Auto"; }, [mode, range]);
-  const rangeOptions = useMemo(() => { const r = rangesForMode(mode); return r.length ? [{ value: AUTO_RANGE, label: "Auto" }, ...r] : []; }, [mode]);
+  const currentRangeLabel = useMemo(() => { if (range === AUTO_RANGE) return "Auto"; const r = rangesForMode(mode, model).find((x) => x.value === range); return r?.label ?? "Auto"; }, [mode, range, model]);
+  const rangeOptions = useMemo(() => { const r = rangesForMode(mode, model); return r.length ? [{ value: AUTO_RANGE, label: "Auto" }, ...r] : []; }, [mode, model]);
 
   const handleModeClick = (m: MeterMode) => {
     const bank = getBank(m);
