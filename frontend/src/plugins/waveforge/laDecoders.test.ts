@@ -545,6 +545,49 @@ describe("autoDetectLaProtocolMulti", () => {
       expect(results[i]!.score).toBeLessThanOrEqual(results[i - 1]!.score);
     }
   });
+
+  it("detects all 3 protocols in generateLaTestPattern (UART + I2C + SPI)", () => {
+    const samples = generateLaTestPattern(1_000_000, 1).samples;
+    const results = autoDetectLaProtocolMulti(cap(samples, 1_000_000));
+    const tabs = results.map(r => r.tab);
+    console.log("Pattern detect results:", JSON.stringify(results.map(r => ({ tab: r.tab, score: r.score, reason: r.reason }))));
+    expect(tabs).toContain("uart");
+    expect(tabs).toContain("i2c");
+    expect(tabs).toContain("spi");
+  });
+
+  it("pattern detected channels match ground truth layout", () => {
+    // Ground truth from generateLaTestPattern:
+    //   UART: D0 (TX), 115200 baud
+    //   I2C:  D1=SCL, D2=SDA, addr 0x50
+    //   SPI:  D3=MOSI, D4=MISO, D5=SCK, D6=CS, mode 0
+    const samples = generateLaTestPattern(1_000_000, 1).samples;
+    const results = autoDetectLaProtocolMulti(cap(samples, 1_000_000));
+    const byTab = new Map(results.map(r => [r.tab, r]));
+    console.log("Ground truth test results:", JSON.stringify(results.map(r => ({
+      tab: r.tab, score: r.score, reason: r.reason,
+      uartCh: r.uart?.ch,
+      i2cChs: r.i2c ? [r.i2c.scl, r.i2c.sda] : undefined,
+      spiChs: r.spi ? [r.spi.mosi, r.spi.sck] : undefined,
+    }))));
+
+    // UART must be on D0
+    const uart = byTab.get("uart");
+    expect(uart).toBeDefined();
+    expect(uart!.uart!.ch).toBe(0);
+
+    // I2C must be SCL=D1, SDA=D2 (or swapped — both are valid I2C pin assignments)
+    const i2c = byTab.get("i2c");
+    expect(i2c).toBeDefined();
+    const i2cChs = [i2c!.i2c!.scl, i2c!.i2c!.sda].sort();
+    expect(i2cChs).toEqual([1, 2]);
+
+    // SPI must have SCK=D5, MOSI=D3
+    const spi = byTab.get("spi");
+    expect(spi).toBeDefined();
+    expect(spi!.spi!.sck).toBe(5);
+    expect(spi!.spi!.mosi).toBe(3);
+  });
 });
 
 // ---------------------------------------------------------------------------
