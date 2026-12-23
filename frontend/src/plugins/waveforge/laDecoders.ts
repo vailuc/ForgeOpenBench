@@ -216,6 +216,10 @@ export function inferDecoderDefaults(capture: LaCapture, skipAutoDetect = false)
 }
 
 export function estimateUartBaud(samples: Uint8Array, sampleRate: number, ch: number): number {
+  return estimateUartBaudCandidates(samples, sampleRate, ch)[0] ?? 115200;
+}
+
+export function estimateUartBaudCandidates(samples: Uint8Array, sampleRate: number, ch: number): number[] {
   const widths: number[] = [];
   let last = 0;
   let lastS = 0;
@@ -228,20 +232,19 @@ export function estimateUartBaud(samples: Uint8Array, sampleRate: number, ch: nu
     }
   }
   const positive = widths.filter(w => w > 0).sort((a, b) => a - b);
-  if (positive.length === 0) return 115200;
+  if (positive.length === 0) return [115200];
   const minW = positive[0]!;
-  // Short pulses are one bit; idle periods are much longer. Use median of short pulses.
   const short = positive.filter(w => w <= minW * 3);
   const bitW = short[Math.floor(short.length / 2)] ?? minW;
-  const baud = Math.round(sampleRate / bitW);
+  const rawBaud = Math.round(sampleRate / bitW);
   const std = [300, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600, 1_000_000];
   let best = 115200;
   let bestErr = Infinity;
   for (const b of std) {
-    const err = Math.abs(baud - b);
+    const err = Math.abs(rawBaud - b);
     if (err < bestErr) { bestErr = err; best = b; }
   }
-  return best;
+  return best === rawBaud ? [best] : [best, rawBaud];
 }
 
 export function detectSpiChannels(samples: Uint8Array, width: number): { sck: number; mosi: number; miso: number; cs: number } {
@@ -946,265 +949,6 @@ export function scoreProtocolProperties(profile: SignalProfile): ScoredCandidate
     .slice(0, 3);
 }
 
-/**
- * Auto-detect the most likely protocol in a capture.
- * Scores each candidate by the number of valid decoded frames/rows.
- * Returns the best match and its configuration.
- * Tries label-based detection first, then delegates to autoDetectLaProtocolMulti.
- */
-export function autoDetectLaProtocol(capture: LaCapture): AutoDetectResult {
-  // Label-based path: if labels explicitly identify a single protocol, use it.
-  const labelDefaults = inferDecoderDefaults(capture, true);
-  const labelResult = detectFromLabels(capture, labelDefaults);
-  if (labelResult) return labelResult;
-
-  // Signal-based path: multi-protocol detection, return top result.
-  const results = autoDetectLaProtocolMulti(capture);
-  return results[0] ?? { tab: "uart", score: 0, reason: "no active signal detected" };
-}
-
-/**
- * Multi-protocol auto-detection: groups channels via union-find, then runs
- * targeted decode per group. Returns all detected protocols sorted by score.
- */
-export function autoDetectLaProtocolMulti(capture: LaCapture): AutoDetectResult[] {
-  const samples = capture.samples;
-  const rate = capture.sampleRate;
-  const width = capture.width;
-
-  // --- Stage 1: Signal classification via edge-list ---
-  const profile = classifySignal(samples, width, rate);
-
-  // --- Stage 2: Group channels into independent clusters ---
-  const groups = groupChannelsByLinks(profile);
-
-  const results: AutoDetectResult[] = [];
-  const seenTabs = new Set<string>();
-
-  // --- Stage 3a: Per-group targeted decode (uses grouping for multi-ch protocols) ---
-  for (const group of groups) {
-    const groupProfile = buildGroupProfile(profile, group);
-    const candidates = scoreProtocolProperties(groupProfile);
-    const groupBest = decodeTopCandidates(capture, profile, group, candidates);
-    if (groupBest && groupBest.score > 0) {
-      results.push(groupBest);
-      seenTabs.add(groupBest.tab);
-    }
-  }
-
-  // --- Stage 3b: Try single-channel protocols on ALL active channels (not just within groups) ---
-  // This catches async protocols (UART, CAN, OneWire, Modbus, LIN) that may have been
-  // missed if grouping put them in a group that scored as a different protocol.
-  for (const ch of profile.activeChannels) {
-    const asyncBest = tryAsyncProtocols(capture, ch);
-    if (asyncBest && asyncBest.score > 0) {
-      // Only add if we don't already have this protocol tab for this channel
-      const key = `${asyncBest.tab}:${ch}`;
-      if (!seenTabs.has(key)) {
-        results.push(asyncBest);
-        seenTabs.add(key);
-      }
-    }
-  }
-
-  // --- Stage 3c: Try multi-channel protocols on ALL active channel pairs/groups ---
-  // This catches I2C, SPI, SWD, JTAG when clock-data link detection failed to group them.
-  const multiBest = tryMultiChannelProtocols(capture, profile);
-  for (const r of multiBest) {
-    if (r.score > 0 && !seenTabs.has(r.tab)) {
-      results.push(r);
-      seenTabs.add(r.tab);
-    }
-  }
-
-  // Fallback: if nothing produced results, try brute-force on all active channels
-  if (results.length === 0) {
-    const fallback = bruteForceDetect(capture, profile);
-    if (fallback && fallback.score > 0) results.push(fallback);
-  }
-
-  return results.sort((a, b) => b.score - a.score);
-}
-
-/** Helper: try all single-channel (async) protocols on one channel. Returns best result. */
-function tryAsyncProtocols(capture: LaCapture, ch: number): AutoDetectResult | null {
-  const samples = capture.samples;
-  const rate = capture.sampleRate;
-  let best: AutoDetectResult | null = null;
-  const bestScore = () => best?.score ?? 0;
-
-  // UART
-  const baud = estimateUartBaud(samples, rate, ch);
-  const uartRows = decodeUartChunk(samples, rate, baud, ch);
-  const uartValid = uartRows.filter(r => !r.error).length;
-  if (uartValid > 0 && uartValid > bestScore()) {
-    best = { tab: "uart", score: uartValid, reason: `UART ${baud.toLocaleString()} baud on D${ch}`, uart: { baud, ch } };
-  }
-
-  // CAN
-  for (const canBaud of CAN_COMMON_BAUDS) {
-    const canFrames = decodeCAN(samples, rate, ch, canBaud);
-    const canScore = canFrames.length;
-    if (canScore > 0 && canScore > bestScore()) {
-      best = { tab: "can", score: canScore, reason: `CAN ${canBaud.toLocaleString()} baud on D${ch}`, can: { ch, baud: canBaud } };
-    }
-  }
-
-  // OneWire
-  const owFrames = decodeOneWire(samples, rate, ch);
-  const owScore = owFrames.filter(f => f.type === "reset" || f.type === "presence").length;
-  if (owScore > 0 && owScore > bestScore()) {
-    best = { tab: "onewire", score: owScore, reason: `1-Wire on D${ch}`, onewire: { ch } };
-  }
-
-  // Modbus
-  for (const mbBaud of [9600, 19200, 38400, 57600, 115200]) {
-    for (const parity of (["even", "none", "odd"] as const)) {
-      const mbFrames = decodeModbus(samples, rate, ch, mbBaud, parity);
-      const mbScore = mbFrames.filter(f => f.crcOk).length * 3;
-      if (mbScore > 0 && mbScore > bestScore()) {
-        best = { tab: "modbus", score: mbScore, reason: `Modbus RTU ${mbBaud.toLocaleString()} baud D${ch}`, modbus: { ch, baud: mbBaud, parity } };
-      }
-    }
-  }
-
-  // LIN
-  for (const linBaud of LIN_COMMON_BAUDS) {
-    const linFrames = decodeLIN(samples, rate, ch, linBaud, "classic");
-    const linScore = linFrames.filter(f => f.parityOk && f.checksumOk).length * 3;
-    if (linScore > 0 && linScore > bestScore()) {
-      best = { tab: "lin", score: linScore, reason: `LIN ${linBaud.toLocaleString()} baud D${ch}`, lin: { ch, baud: linBaud, checksum: "classic" } };
-    }
-  }
-
-  return best;
-}
-
-/** Helper: try all multi-channel protocols using channel roles to narrow combinations. Returns best per protocol. */
-function tryMultiChannelProtocols(capture: LaCapture, profile: SignalProfile): AutoDetectResult[] {
-  const samples = capture.samples;
-  const rate = capture.sampleRate;
-  const width = capture.width;
-  const active = profile.activeChannels;
-  const roles = profile.roles;
-  const results: AutoDetectResult[] = [];
-
-  // Build role-based channel lists
-  const clockChs = roles.filter(r => r.role === "clock").map(r => r.channel);
-  const dataInChs = roles.filter(r => r.role === "data_in").map(r => r.channel);
-  const dataOutChs = roles.filter(r => r.role === "data_out").map(r => r.channel);
-  const controlChs = roles.filter(r => r.role === "control").map(r => r.channel);
-  const csChs = roles.filter(r => r.role === "cs_enable").map(r => r.channel);
-  const allDataChs = [...dataInChs, ...dataOutChs];
-
-  // I2C: try (clock, data) pairs from roles, fallback to all pairs
-  let bestI2c: AutoDetectResult | null = null;
-  const i2cPairs: [number, number][] = [];
-  if (clockChs.length > 0 && allDataChs.length > 0) {
-    for (const clk of clockChs) for (const data of allDataChs) {
-      if (clk !== data) { i2cPairs.push([clk, data]); i2cPairs.push([data, clk]); }
-    }
-  } else {
-    for (let i = 0; i < active.length; i++) for (let j = 0; j < active.length; j++) {
-      if (i !== j) i2cPairs.push([active[i]!, active[j]!]);
-    }
-  }
-  for (const [scl, sda] of i2cPairs) {
-    const frames = decodeI2C(samples, rate, scl, sda);
-    let inTx = false, cb = 0, css = 0;
-    for (const f of frames) {
-      if (f.type === "start" || f.type === "repeated-start") { inTx = true; css++; }
-      else if (f.type === "stop") { inTx = false; css++; }
-      else if (f.type === "byte" && inTx) cb++;
-    }
-    const score = css * 2 + cb;
-    if (score > 0 && score > (bestI2c?.score ?? 0)) {
-      bestI2c = { tab: "i2c", score, reason: `I2C on D${scl}/D${sda}`, i2c: { scl, sda, addrBits: 7 } };
-    }
-  }
-  if (bestI2c) results.push(bestI2c);
-
-  // SPI: use role-based clock + data_in (MOSI) + data_out (MISO) + cs, fallback to detectSpiChannels
-  let bestSpi: AutoDetectResult | null = null;
-  let spiMosi: number, spiMiso: number, spiSck: number, spiCs: number;
-  if (clockChs.length > 0 && dataInChs.length > 0) {
-    spiSck = clockChs[0]!;
-    spiMosi = dataInChs[0]!;
-    spiMiso = dataOutChs[0] ?? spiMosi;
-    spiCs = csChs[0] ?? -1;
-  } else {
-    const detected = detectSpiChannels(samples, width);
-    spiMosi = detected.mosi; spiMiso = detected.miso; spiSck = detected.sck; spiCs = -1;
-  }
-  for (const mode of [0, 1, 2, 3] as const) {
-    const frames = decodeSPI(samples, rate, spiMosi, spiMiso, spiSck, spiCs, mode, 8, true);
-    if (frames.length > 0 && frames.length > (bestSpi?.score ?? 0)) {
-      bestSpi = { tab: "spi", score: frames.length, reason: `SPI mode ${mode} on D${spiMosi}/D${spiSck}`, spi: { mosi: spiMosi, miso: spiMiso, sck: spiSck, cs: spiCs, mode, bits: 8 } };
-    }
-  }
-  if (bestSpi) results.push(bestSpi);
-
-  // SWD: try (clock, control) pairs from roles, fallback to all pairs
-  let bestSwd: AutoDetectResult | null = null;
-  const swdPairs: [number, number][] = [];
-  if (clockChs.length > 0 && controlChs.length > 0) {
-    for (const clk of clockChs) for (const dio of controlChs) {
-      if (clk !== dio) swdPairs.push([dio, clk]);
-    }
-  } else {
-    for (const dio of active) for (const clk of active) {
-      if (dio !== clk) swdPairs.push([dio, clk]);
-    }
-  }
-  for (const [dio, clk] of swdPairs) {
-    const frames = decodeSWD(samples, rate, dio, clk);
-    const score = frames.filter(f => f.type === "reset").length * 2 + frames.filter(f => f.type === "request").length;
-    if (score > 0 && score > (bestSwd?.score ?? 0)) {
-      bestSwd = { tab: "swd", score, reason: `SWD D${dio}/D${clk}`, swd: { swdio: dio, swclk: clk } };
-    }
-  }
-  if (bestSwd) results.push(bestSwd);
-
-  // JTAG: try (clock, control, data_in, data_out) from roles, fallback to exhaustive (capped)
-  let bestJtag: AutoDetectResult | null = null;
-  if (clockChs.length > 0 && controlChs.length > 0 && allDataChs.length >= 2) {
-    const tck = clockChs[0]!, tms = controlChs[0]!;
-    for (const tdi of dataInChs) {
-      for (const tdo of dataOutChs) {
-        if (tdi === tdo || tdi === tck || tdi === tms || tdo === tck || tdo === tms) continue;
-        const frames = decodeJTAG(samples, rate, tck, tms, tdi, tdo);
-        const score = frames.filter(f => f.type === "shift").length * 2 + frames.filter(f => f.type === "state").length;
-        if (score > 0 && score > (bestJtag?.score ?? 0)) {
-          bestJtag = { tab: "jtag", score, reason: `JTAG D${tck}/D${tms}/D${tdi}/D${tdo}`, jtag: { tck, tms, tdi, tdo } };
-        }
-      }
-    }
-  } else {
-    // Fallback: exhaustive (capped at 8 channels)
-    const jtagChannels = active.length <= 8 ? active : active.slice(0, 8);
-    for (const tck of jtagChannels) {
-      for (const tms of jtagChannels) {
-        if (tms === tck) continue;
-        for (const tdi of jtagChannels) {
-          if (tdi === tck || tdi === tms) continue;
-          for (const tdo of jtagChannels) {
-            if (tdo === tck || tdo === tms || tdo === tdi) continue;
-            const frames = decodeJTAG(samples, rate, tck, tms, tdi, tdo);
-            const score = frames.filter(f => f.type === "shift").length * 2 + frames.filter(f => f.type === "state").length;
-            if (score > 0 && score > (bestJtag?.score ?? 0)) {
-              bestJtag = { tab: "jtag", score, reason: `JTAG D${tck}/D${tms}/D${tdi}/D${tdo}`, jtag: { tck, tms, tdi, tdo } };
-            }
-          }
-        }
-      }
-    }
-  }
-  if (bestJtag) results.push(bestJtag);
-
-  return results;
-}
-
-/** Helper: detect from label-based inference (extracted from autoDetectLaProtocol). */
 function detectFromLabels(capture: LaCapture, labelDefaults: DecoderDefaults): AutoDetectResult | null {
   const samples = capture.samples;
   const rate = capture.sampleRate;
@@ -1266,199 +1010,49 @@ function detectFromLabels(capture: LaCapture, labelDefaults: DecoderDefaults): A
   return null;
 }
 
-/** Helper: build a subset SignalProfile for a specific channel group. */
-function buildGroupProfile(profile: SignalProfile, group: number[]): SignalProfile {
-  const groupSet = new Set(group);
-  const channels = profile.channels.filter(ch => groupSet.has(ch.channel));
-  const activeChannels = group.filter(ch => (profile.channels[ch]?.transitionCount ?? 0) > 0).sort((a, b) => a - b);
-  const clocks = profile.clocks.filter(ch => groupSet.has(ch));
-  const dataChannels = profile.dataChannels.filter(ch => groupSet.has(ch));
-  const clockDataLinks = profile.clockDataLinks.filter(link => groupSet.has(link.clock) && groupSet.has(link.data));
-  const signatures = profile.signatures.filter(sig => groupSet.has(sig.channel));
-  const roles = profile.roles.filter(r => groupSet.has(r.channel));
-  return { edges: profile.edges, channels, activeChannels, clocks, dataChannels, clockDataLinks, signatures, roles };
+/**
+ * Auto-detect the most likely protocol in a capture.
+ * Scores each candidate by the number of valid decoded frames/rows.
+ * Returns the best match and its configuration.
+ * Tries label-based detection first, then delegates to autoDetectLaProtocolMulti.
+ */
+export function autoDetectLaProtocol(capture: LaCapture): AutoDetectResult {
+  // Label-based path: if labels explicitly identify a single protocol, use it.
+  const labelDefaults = inferDecoderDefaults(capture, true);
+  const labelResult = detectFromLabels(capture, labelDefaults);
+  if (labelResult) return labelResult;
+
+  // Signal-based path: multi-protocol detection, return top result.
+  const results = autoDetectLaProtocolMulti(capture);
+  return results[0] ?? { tab: "uart", score: 0, reason: "no active signal detected" };
 }
 
-/** Helper: run targeted decode for top candidates on a channel group. */
-function decodeTopCandidates(
-  capture: LaCapture,
-  profile: SignalProfile,
-  group: number[],
-  candidates: ScoredCandidate[],
-): AutoDetectResult | null {
+/**
+ * Multi-protocol auto-detection: decode-first exhaustive candidate generation,
+ * then greedy selection of non-overlapping results by score.
+ */
+export function autoDetectLaProtocolMulti(capture: LaCapture): AutoDetectResult[] {
   const samples = capture.samples;
   const rate = capture.sampleRate;
   const width = capture.width;
-  let best: AutoDetectResult | null = null;
 
-  for (const cand of candidates) {
-    const { entry, reasons } = cand;
-    const reasonPrefix = reasons.join(", ");
-
-    if (entry.tab === "uart") {
-      for (const ch of group) {
-        const baud = estimateUartBaud(samples, rate, ch);
-        const rows = decodeUartChunk(samples, rate, baud, ch);
-        const valid = rows.filter(r => !r.error).length;
-        if (valid * entry.weight > (best?.score ?? 0)) {
-          best = { tab: "uart", score: valid * entry.weight, reason: `UART ${baud.toLocaleString()} baud on D${ch} — ${reasonPrefix}`, uart: { baud, ch } };
-        }
-      }
-    }
-
-    if (entry.tab === "i2c") {
-      const pairs: [number, number][] = [];
-      if (profile.clockDataLinks.length > 0) {
-        for (const link of profile.clockDataLinks) {
-          if (!group.includes(link.clock) || !group.includes(link.data)) continue;
-          pairs.push([link.clock, link.data]);
-          pairs.push([link.data, link.clock]);
-        }
-      } else {
-        for (let i = 0; i < group.length; i++) {
-          for (let j = i + 1; j < group.length; j++) {
-            pairs.push([group[i]!, group[j]!]);
-          }
-        }
-      }
-      for (const [scl, sda] of pairs) {
-        const frames = decodeI2C(samples, rate, scl, sda);
-        let inTx = false, completeBytes = 0, completeStartStop = 0;
-        for (const f of frames) {
-          if (f.type === "start" || f.type === "repeated-start") { inTx = true; completeStartStop++; }
-          else if (f.type === "stop") { inTx = false; completeStartStop++; }
-          else if (f.type === "byte" && inTx) completeBytes++;
-        }
-        const score = (completeStartStop * 2 + completeBytes) * entry.weight;
-        if (score > (best?.score ?? 0)) {
-          best = { tab: "i2c", score, reason: `I2C on D${scl}/D${sda} — ${reasonPrefix}`, i2c: { scl, sda, addrBits: 7 } };
-        }
-      }
-    }
-
-    if (entry.tab === "spi") {
-      const detected = detectSpiChannels(samples, width);
-      for (const mode of [0, 1, 2, 3] as const) {
-        const frames = decodeSPI(samples, rate, detected.mosi, detected.miso, detected.sck, -1, mode, 8, true);
-        const score = frames.length * entry.weight;
-        if (score > (best?.score ?? 0)) {
-          best = { tab: "spi", score, reason: `SPI mode ${mode} on D${detected.mosi}/D${detected.sck} — ${reasonPrefix}`, spi: { ...detected, mode, bits: 8, cs: -1 } };
-        }
-      }
-    }
-
-    if (entry.tab === "can") {
-      for (const ch of group) {
-        for (const baud of CAN_COMMON_BAUDS) {
-          const frames = decodeCAN(samples, rate, ch, baud);
-          const score = frames.length * entry.weight;
-          if (score > (best?.score ?? 0)) {
-            best = { tab: "can", score, reason: `CAN ${baud.toLocaleString()} baud on D${ch} — ${reasonPrefix}`, can: { ch, baud } };
-          }
-        }
-      }
-    }
-
-    if (entry.tab === "onewire") {
-      for (const ch of group) {
-        const frames = decodeOneWire(samples, rate, ch);
-        const score = frames.filter(f => f.type === "reset" || f.type === "presence").length * entry.weight;
-        if (score > (best?.score ?? 0)) {
-          best = { tab: "onewire", score, reason: `1-Wire on D${ch} — ${reasonPrefix}`, onewire: { ch } };
-        }
-      }
-    }
-
-    if (entry.tab === "swd") {
-      for (const link of profile.clockDataLinks) {
-        if (!group.includes(link.clock) || !group.includes(link.data)) continue;
-        const frames = decodeSWD(samples, rate, link.data, link.clock);
-        const score = (frames.filter(f => f.type === "reset").length * 2 + frames.filter(f => f.type === "request").length) * entry.weight;
-        if (score > (best?.score ?? 0)) {
-          best = { tab: "swd", score, reason: `SWD D${link.data}/D${link.clock} — ${reasonPrefix}`, swd: { swdio: link.data, swclk: link.clock } };
-        }
-      }
-      if (profile.clockDataLinks.length === 0) {
-        for (const dio of group) {
-          for (const clk of group) {
-            if (dio === clk) continue;
-            const frames = decodeSWD(samples, rate, dio, clk);
-            const score = (frames.filter(f => f.type === "reset").length * 2 + frames.filter(f => f.type === "request").length) * entry.weight;
-            if (score > (best?.score ?? 0)) {
-              best = { tab: "swd", score, reason: `SWD D${dio}/D${clk} — ${reasonPrefix}`, swd: { swdio: dio, swclk: clk } };
-            }
-          }
-        }
-      }
-    }
-
-    if (entry.tab === "jtag") {
-      for (const tck of group) {
-        for (const tms of group) {
-          if (tms === tck) continue;
-          for (const tdi of group) {
-            if (tdi === tck || tdi === tms) continue;
-            for (const tdo of group) {
-              if (tdo === tck || tdo === tms || tdo === tdi) continue;
-              const frames = decodeJTAG(samples, rate, tck, tms, tdi, tdo);
-              const score = (frames.filter(f => f.type === "shift").length * 2 + frames.filter(f => f.type === "state").length) * entry.weight;
-              if (score > (best?.score ?? 0)) {
-                best = { tab: "jtag", score, reason: `JTAG D${tck}/D${tms}/D${tdi}/D${tdo} — ${reasonPrefix}`, jtag: { tck, tms, tdi, tdo } };
-              }
-            }
-          }
-        }
-      }
-    }
-
-    if (entry.tab === "modbus") {
-      for (const ch of group) {
-        for (const baud of [9600, 19200, 38400, 57600, 115200]) {
-          for (const parity of (["even", "none", "odd"] as const)) {
-            const frames = decodeModbus(samples, rate, ch, baud, parity);
-            const score = frames.filter(f => f.crcOk).length * entry.weight;
-            if (score > (best?.score ?? 0)) {
-              best = { tab: "modbus", score, reason: `Modbus RTU ${baud.toLocaleString()} baud D${ch} — ${reasonPrefix}`, modbus: { ch, baud, parity } };
-            }
-          }
-        }
-      }
-    }
-
-    if (entry.tab === "lin") {
-      for (const ch of group) {
-        for (const baud of LIN_COMMON_BAUDS) {
-          const frames = decodeLIN(samples, rate, ch, baud, "classic");
-          const score = frames.filter(f => f.parityOk && f.checksumOk).length * entry.weight;
-          if (score > (best?.score ?? 0)) {
-            best = { tab: "lin", score, reason: `LIN ${baud.toLocaleString()} baud D${ch} — ${reasonPrefix}`, lin: { ch, baud, checksum: "classic" } };
-          }
-        }
-      }
-    }
-  }
-
-  return best;
-}
-
-/** Helper: brute-force fallback when property scoring produces no candidates. */
-function bruteForceDetect(capture: LaCapture, profile: SignalProfile): AutoDetectResult | null {
-  const samples = capture.samples;
-  const rate = capture.sampleRate;
-  const width = capture.width;
+  const profile = classifySignal(samples, width, rate);
   const active = profile.activeChannels;
-  let best: AutoDetectResult = { tab: "uart", score: 0, reason: "no active signal detected" };
+  if (active.length === 0) return [];
 
+  // --- Stage 1: Generate ALL decode candidates ---
+  const candidates: AutoDetectResult[] = [];
+
+  // 1a. Single-channel (async) protocols: UART, CAN, OneWire, Modbus, LIN
   for (const ch of active) {
-    const baud = estimateUartBaud(samples, rate, ch);
-    const rows = decodeUartChunk(samples, rate, baud, ch);
-    const valid = rows.filter(r => !r.error).length;
-    if (valid > best.score) {
-      best = { tab: "uart", score: valid, reason: `UART ${baud.toLocaleString()} baud on D${ch} (fallback)`, uart: { baud, ch } };
-    }
+    const asyncBest = tryAsyncProtocols(capture, ch);
+    if (asyncBest && asyncBest.score > 0) candidates.push(asyncBest);
   }
+
+  // 1b. I2C: try all ordered pairs
   for (let i = 0; i < active.length; i++) {
-    for (let j = i + 1; j < active.length; j++) {
+    for (let j = 0; j < active.length; j++) {
+      if (i === j) continue;
       const scl = active[i]!, sda = active[j]!;
       const frames = decodeI2C(samples, rate, scl, sda);
       let inTx = false, cb = 0, css = 0;
@@ -1468,82 +1062,160 @@ function bruteForceDetect(capture: LaCapture, profile: SignalProfile): AutoDetec
         else if (f.type === "byte" && inTx) cb++;
       }
       const score = css * 2 + cb;
-      if (score > best.score) {
-        best = { tab: "i2c", score, reason: `I2C on D${scl}/D${sda} (fallback)`, i2c: { scl, sda, addrBits: 7 } };
+      if (score > 0) {
+        candidates.push({ tab: "i2c", score, reason: `I2C on D${scl}/D${sda}`, i2c: { scl, sda, addrBits: 7 } });
       }
     }
   }
-  const detected = detectSpiChannels(samples, width);
-  for (const mode of [0, 1, 2, 3] as const) {
-    const frames = decodeSPI(samples, rate, detected.mosi, detected.miso, detected.sck, -1, mode, 8, true);
-    if (frames.length > best.score) {
-      best = { tab: "spi", score: frames.length, reason: `SPI mode ${mode} on D${detected.mosi}/D${detected.sck} (fallback)`, spi: { ...detected, mode, bits: 8, cs: -1 } };
-    }
-  }
-  for (const ch of active) {
-    for (const baud of CAN_COMMON_BAUDS) {
-      const frames = decodeCAN(samples, rate, ch, baud);
-      if (frames.length * 5 > best.score) {
-        best = { tab: "can", score: frames.length * 5, reason: `CAN ${baud.toLocaleString()} baud on D${ch} (fallback)`, can: { ch, baud } };
-      }
-    }
-  }
-  for (const ch of active) {
-    const frames = decodeOneWire(samples, rate, ch);
-    const score = frames.filter(f => f.type === "reset" || f.type === "presence").length;
-    if (score > best.score) {
-      best = { tab: "onewire", score, reason: `1-Wire on D${ch} (fallback)`, onewire: { ch } };
-    }
-  }
-  for (const dio of active) {
-    for (const clk of active) {
-      if (dio === clk) continue;
-      const frames = decodeSWD(samples, rate, dio, clk);
-      const score = frames.filter(f => f.type === "reset").length * 2 + frames.filter(f => f.type === "request").length;
-      if (score > best.score) {
-        best = { tab: "swd", score, reason: `SWD D${dio}/D${clk} (fallback)`, swd: { swdio: dio, swclk: clk } };
-      }
-    }
-  }
-  for (const tck of active) {
-    for (const tms of active) {
-      if (tms === tck) continue;
-      for (const tdi of active) {
-        if (tdi === tck || tdi === tms) continue;
-        for (const tdo of active) {
-          if (tdo === tck || tdo === tms || tdo === tdi) continue;
-          const frames = decodeJTAG(samples, rate, tck, tms, tdi, tdo);
-          const score = frames.filter(f => f.type === "shift").length * 2 + frames.filter(f => f.type === "state").length;
-          if (score > best.score) {
-            best = { tab: "jtag", score, reason: `JTAG D${tck}/D${tms}/D${tdi}/D${tdo} (fallback)`, jtag: { tck, tms, tdi, tdo } };
+
+  // 1c. SPI: try all SCK/MOSI combinations with CS candidates
+  for (const sck of active) {
+    for (const mosi of active) {
+      if (mosi === sck) continue;
+      const miso = active.find(ch => ch !== mosi && ch !== sck) ?? mosi;
+      const csOptions: number[] = [-1, ...active.filter(ch => ch !== sck && ch !== mosi && ch !== miso)];
+      for (const cs of csOptions) {
+        for (const mode of [0, 1, 2, 3] as const) {
+          const frames = decodeSPI(samples, rate, mosi, miso, sck, cs, mode, 8, true);
+          if (frames.length > 0) {
+            let score = cs >= 0 ? frames.length * 3 : frames.length;
+            if (cs >= 0) {
+              const csTrans = profile.channels[cs]?.transitionCount ?? 0;
+              const sckTrans = profile.channels[sck]?.transitionCount ?? 1;
+              if (csTrans / sckTrans > 0.2) score = Math.floor(score * 0.3);
+            }
+            const mosiVals = frames.map(f => f.mosi).filter(v => v !== undefined);
+            if (mosiVals.length >= 2 && new Set(mosiVals).size === 1) {
+              score = Math.floor(score * 0.3);
+            }
+            candidates.push({ tab: "spi", score, reason: `SPI mode ${mode} on D${mosi}/D${sck}${cs >= 0 ? ` CS=D${cs}` : ""}`, spi: { mosi, miso, sck, cs, mode, bits: 8 } });
           }
         }
       }
     }
   }
-  for (const ch of active) {
-    for (const baud of [9600, 19200, 38400, 57600, 115200]) {
-      for (const parity of (["even", "none", "odd"] as const)) {
-        const frames = decodeModbus(samples, rate, ch, baud, parity);
-        const score = frames.filter(f => f.crcOk).length * 3;
-        if (score > best.score) {
-          best = { tab: "modbus", score, reason: `Modbus RTU ${baud.toLocaleString()} baud D${ch} (fallback)`, modbus: { ch, baud, parity } };
-        }
-      }
-    }
-  }
-  for (const ch of active) {
-    for (const baud of LIN_COMMON_BAUDS) {
-      const frames = decodeLIN(samples, rate, ch, baud, "classic");
-      const score = frames.filter(f => f.parityOk && f.checksumOk).length * 3;
-      if (score > best.score) {
-        best = { tab: "lin", score, reason: `LIN ${baud.toLocaleString()} baud D${ch} (fallback)`, lin: { ch, baud, checksum: "classic" } };
+
+  // 1d. SWD: try all ordered pairs
+  for (const dio of active) {
+    for (const clk of active) {
+      if (dio === clk) continue;
+      const frames = decodeSWD(samples, rate, dio, clk);
+      const score = frames.filter(f => f.type === "reset").length * 2 + frames.filter(f => f.type === "request").length;
+      if (score > 0) {
+        candidates.push({ tab: "swd", score, reason: `SWD D${dio}/D${clk}`, swd: { swdio: dio, swclk: clk } });
       }
     }
   }
 
-  return best.score > 0 ? best : null;
+  // 1e. JTAG: try all 4-channel combos (capped to 8 channels for O(n^4) safety)
+  const jtagChs = active.length <= 8 ? active : active.slice(0, 8);
+  for (const tck of jtagChs) {
+    for (const tms of jtagChs) {
+      if (tms === tck) continue;
+      for (const tdi of jtagChs) {
+        if (tdi === tck || tdi === tms) continue;
+        for (const tdo of jtagChs) {
+          if (tdo === tck || tdo === tms || tdo === tdi) continue;
+          const frames = decodeJTAG(samples, rate, tck, tms, tdi, tdo);
+          const shiftCount = frames.filter(f => f.type === "shift").length;
+          const resetCount = frames.filter(f => f.type === "reset").length;
+          const score = shiftCount * 2 + frames.filter(f => f.type === "state").length;
+          if (score > 0 && shiftCount >= 2 && resetCount >= 1) {
+            candidates.push({ tab: "jtag", score, reason: `JTAG D${tck}/D${tms}/D${tdi}/D${tdo}`, jtag: { tck, tms, tdi, tdo } });
+          }
+        }
+      }
+    }
+  }
+
+  // --- Stage 2: Sort by score descending ---
+  candidates.sort((a, b) => b.score - a.score);
+
+  // --- Stage 3: Greedily select non-overlapping results ---
+  const selected: AutoDetectResult[] = [];
+  const claimed = new Set<number>();
+  const seenTabs = new Set<string>();
+
+  for (const cand of candidates) {
+    const chans = new Set<number>();
+    if (cand.uart) chans.add(cand.uart.ch);
+    if (cand.i2c) { chans.add(cand.i2c.scl); chans.add(cand.i2c.sda); }
+    if (cand.spi) { chans.add(cand.spi.mosi); chans.add(cand.spi.sck); if (cand.spi.cs >= 0) chans.add(cand.spi.cs); }
+    if (cand.can) chans.add(cand.can.ch);
+    if (cand.onewire) chans.add(cand.onewire.ch);
+    if (cand.swd) { chans.add(cand.swd.swdio); chans.add(cand.swd.swclk); }
+    if (cand.jtag) { chans.add(cand.jtag.tck); chans.add(cand.jtag.tms); chans.add(cand.jtag.tdi); chans.add(cand.jtag.tdo); }
+    if (cand.modbus) chans.add(cand.modbus.ch);
+    if (cand.lin) chans.add(cand.lin.ch);
+
+    let overlaps = false;
+    for (const ch of chans) if (claimed.has(ch)) { overlaps = true; break; }
+    if (overlaps) continue;
+    if (seenTabs.has(cand.tab)) continue;
+
+    selected.push(cand);
+    seenTabs.add(cand.tab);
+    for (const ch of chans) claimed.add(ch);
+  }
+
+  return selected;
 }
+
+/** Helper: try all single-channel (async) protocols on one channel. Returns best result. */
+function tryAsyncProtocols(capture: LaCapture, ch: number): AutoDetectResult | null {
+  const samples = capture.samples;
+  const rate = capture.sampleRate;
+  let best: AutoDetectResult | null = null;
+  const bestScore = () => best?.score ?? 0;
+
+  // UART — try all baud candidates (snapped + raw)
+  for (const baud of estimateUartBaudCandidates(samples, rate, ch)) {
+    const uartRows = decodeUartChunk(samples, rate, baud, ch);
+    const uartValid = uartRows.filter(r => !r.error).length;
+    if (uartValid > 0 && uartValid > bestScore()) {
+      best = { tab: "uart", score: uartValid, reason: `UART ${baud.toLocaleString()} baud on D${ch}`, uart: { baud, ch } };
+    }
+  }
+
+  // CAN
+  for (const canBaud of CAN_COMMON_BAUDS) {
+    const canFrames = decodeCAN(samples, rate, ch, canBaud);
+    const canScore = canFrames.length;
+    if (canScore > 0 && canScore > bestScore()) {
+      best = { tab: "can", score: canScore, reason: `CAN ${canBaud.toLocaleString()} baud on D${ch}`, can: { ch, baud: canBaud } };
+    }
+  }
+
+  // OneWire
+  const owFrames = decodeOneWire(samples, rate, ch);
+  const owScore = owFrames.filter(f => f.type === "reset" || f.type === "presence").length;
+  if (owScore > 0 && owScore > bestScore()) {
+    best = { tab: "onewire", score: owScore, reason: `1-Wire on D${ch}`, onewire: { ch } };
+  }
+
+  // Modbus
+  for (const mbBaud of [9600, 19200, 38400, 57600, 115200]) {
+    for (const parity of (["even", "none", "odd"] as const)) {
+      const mbFrames = decodeModbus(samples, rate, ch, mbBaud, parity);
+      const mbScore = mbFrames.filter(f => f.crcOk).length * 3;
+      if (mbScore > 0 && mbScore > bestScore()) {
+        best = { tab: "modbus", score: mbScore, reason: `Modbus RTU ${mbBaud.toLocaleString()} baud D${ch}`, modbus: { ch, baud: mbBaud, parity } };
+      }
+    }
+  }
+
+  // LIN
+  for (const linBaud of LIN_COMMON_BAUDS) {
+    const linFrames = decodeLIN(samples, rate, ch, linBaud, "classic");
+    const linScore = linFrames.filter(f => f.parityOk && f.checksumOk).length * 3;
+    if (linScore > 0 && linScore > bestScore()) {
+      best = { tab: "lin", score: linScore, reason: `LIN ${linBaud.toLocaleString()} baud D${ch}`, lin: { ch, baud: linBaud, checksum: "classic" } };
+    }
+  }
+
+  return best;
+}
+
 export function decodeUartChunk(
   samples: Uint8Array,
   sampleRate: number,

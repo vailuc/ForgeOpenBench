@@ -664,42 +664,42 @@ export function WaveformLaView(props: Props) {
   const DECODE_LIMIT = 1_000_000; // do not run decoders on windows larger than 1M samples to avoid UI stalls
   const canDecode = windowedCapture && windowedCapture.samples.length / (windowedCapture.width === 16 ? 2 : 1) <= DECODE_LIMIT;
   const uartRows = useMemo(() => {
-    if (!canDecode || decoderState.tab !== "uart" || !decoderState.uart) return [];
+    if (!canDecode || !decoderState.uart) return [];
     return decodeUartChunk(windowedCapture.samples, windowedCapture.sampleRate, decoderState.uart.baud, decoderState.uart.ch).map(r => ({ ...r, sample: r.sample + panSample, endSample: r.endSample + panSample }));
-  }, [windowedCapture, decoderState, panSample, canDecode]);
+  }, [windowedCapture, decoderState.uart, panSample, canDecode]);
   const i2cRows = useMemo(() => {
-    if (!canDecode || decoderState.tab !== "i2c" || !decoderState.i2c) return [];
+    if (!canDecode || !decoderState.i2c) return [];
     return decodeI2C(windowedCapture.samples, windowedCapture.sampleRate, decoderState.i2c.scl, decoderState.i2c.sda).map(r => ({ ...r, startSample: r.startSample + panSample, endSample: r.endSample + panSample }));
-  }, [windowedCapture, decoderState, panSample, canDecode]);
+  }, [windowedCapture, decoderState.i2c, panSample, canDecode]);
   const spiRows = useMemo(() => {
-    if (!canDecode || decoderState.tab !== "spi" || !decoderState.spi) return [];
+    if (!canDecode || !decoderState.spi) return [];
     return decodeSPI(windowedCapture.samples, windowedCapture.sampleRate, decoderState.spi.mosi, decoderState.spi.miso, decoderState.spi.sck, decoderState.spi.cs, decoderState.spi.mode, decoderState.spi.bits, decoderState.spi.csActiveLow).map(r => ({ ...r, startSample: r.startSample + panSample, endSample: r.endSample + panSample }));
-  }, [windowedCapture, decoderState, panSample, canDecode]);
+  }, [windowedCapture, decoderState.spi, panSample, canDecode]);
   const canRows = useMemo(() => {
-    if (!canDecode || decoderState.tab !== "can" || !decoderState.can) return [];
+    if (!canDecode || !decoderState.can) return [];
     return decodeCAN(windowedCapture.samples, windowedCapture.sampleRate, decoderState.can.ch, decoderState.can.baud).map(r => ({ ...r, startSample: r.startSample + panSample, endSample: r.endSample + panSample }));
-  }, [windowedCapture, decoderState, panSample, canDecode]);
+  }, [windowedCapture, decoderState.can, panSample, canDecode]);
   const oneWireRows = useMemo(() => {
-    if (!canDecode || decoderState.tab !== "onewire" || !decoderState.onewire) return [];
+    if (!canDecode || !decoderState.onewire) return [];
     return decodeOneWire(windowedCapture.samples, windowedCapture.sampleRate, decoderState.onewire.ch).map(r => ({ ...r, startSample: r.startSample + panSample, endSample: r.endSample + panSample }));
-  }, [windowedCapture, decoderState, panSample, canDecode]);
+  }, [windowedCapture, decoderState.onewire, panSample, canDecode]);
   const swdRows = useMemo(() => {
-    if (!canDecode || decoderState.tab !== "swd" || !decoderState.swd) return [];
+    if (!canDecode || !decoderState.swd) return [];
     return decodeSWD(windowedCapture.samples, windowedCapture.sampleRate, decoderState.swd.swdio, decoderState.swd.swclk).map(r => ({ ...r, startSample: r.startSample + panSample, endSample: r.endSample + panSample }));
-  }, [windowedCapture, decoderState, panSample, canDecode]);
+  }, [windowedCapture, decoderState.swd, panSample, canDecode]);
   const jtagRows = useMemo(() => {
-    if (!canDecode || decoderState.tab !== "jtag" || !decoderState.jtag) return [];
+    if (!canDecode || !decoderState.jtag) return [];
     return decodeJTAG(windowedCapture.samples, windowedCapture.sampleRate, decoderState.jtag.tck, decoderState.jtag.tms, decoderState.jtag.tdi, decoderState.jtag.tdo).map(r => ({ ...r, startSample: r.startSample + panSample, endSample: r.endSample + panSample }));
-  }, [windowedCapture, decoderState, panSample, canDecode]);
+  }, [windowedCapture, decoderState.jtag, panSample, canDecode]);
   const modbusRows = useMemo(() => {
-    if (!canDecode || decoderState.tab !== "modbus" || !decoderState.modbus) return [];
+    if (!canDecode || !decoderState.modbus) return [];
     return decodeModbus(windowedCapture.samples, windowedCapture.sampleRate, decoderState.modbus.ch, decoderState.modbus.baud, decoderState.modbus.parity).map(r => ({ ...r, startSample: r.startSample + panSample, endSample: r.endSample + panSample }));
-  }, [windowedCapture, decoderState, panSample, canDecode]);
+  }, [windowedCapture, decoderState.modbus, panSample, canDecode]);
 
   const linRows = useMemo(() => {
-    if (!canDecode || decoderState.tab !== "lin" || !decoderState.lin) return [];
+    if (!canDecode || !decoderState.lin) return [];
     return decodeLIN(windowedCapture.samples, windowedCapture.sampleRate, decoderState.lin.ch, decoderState.lin.baud, decoderState.lin.checksum).map(r => ({ ...r, startSample: r.startSample + panSample, endSample: r.endSample + panSample }));
-  }, [windowedCapture, decoderState, panSample, canDecode]);
+  }, [windowedCapture, decoderState.lin, panSample, canDecode]);
 
   const totalSamples = useMemo(() => captureMeta?.totalSamples ?? 0, [captureMeta]);
 

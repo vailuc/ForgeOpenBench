@@ -361,7 +361,7 @@ export function LaCanvas(props: Props) {
       overlayRectsRef.current.push({ x: x1, y: top, w, h, sample: startSample, text });
     };
 
-    if (props.decoderTab === "uart" && props.decoderRows) {
+    if (props.decoderRows) {
       const chIdx = visible.findIndex(c => c.id === props.decoderChannel);
       if (chIdx >= 0) {
         const color = visible[chIdx]?.color || CHANNEL_COLORS[props.decoderChannel ?? 0];
@@ -370,7 +370,7 @@ export function LaCanvas(props: Props) {
         });
       }
     }
-    if (props.decoderTab === "i2c" && props.i2cRows) {
+    if (props.i2cRows) {
       const sclIdx = visible.findIndex(c => c.id === props.decoderChannel);
       const sdaIdx = visible.findIndex(c => c.id === props.decoderSda);
       const idx = sdaIdx >= 0 ? sdaIdx : sclIdx;
@@ -387,7 +387,7 @@ export function LaCanvas(props: Props) {
         });
       }
     }
-    if (props.decoderTab === "spi" && props.spiRows) {
+    if (props.spiRows) {
       const chIdx = visible.findIndex(c => c.id === props.decoderMosi);
       if (chIdx >= 0) {
         const color = visible[chIdx]?.color || CHANNEL_COLORS[props.decoderMosi ?? 0];
@@ -398,7 +398,7 @@ export function LaCanvas(props: Props) {
         });
       }
     }
-    if (props.decoderTab === "can" && props.canRows) {
+    if (props.canRows) {
       const chIdx = visible.findIndex(c => c.id === props.decoderCan);
       if (chIdx >= 0) {
         const color = visible[chIdx]?.color || CHANNEL_COLORS[props.decoderCan ?? 0];
@@ -408,7 +408,7 @@ export function LaCanvas(props: Props) {
         });
       }
     }
-    if (props.decoderTab === "onewire" && props.oneWireRows) {
+    if (props.oneWireRows) {
       const chIdx = visible.findIndex(c => c.id === props.decoderOneWire);
       if (chIdx >= 0) {
         const color = visible[chIdx]?.color || CHANNEL_COLORS[props.decoderOneWire ?? 0];
@@ -419,7 +419,7 @@ export function LaCanvas(props: Props) {
         });
       }
     }
-    if (props.decoderTab === "swd" && props.swdRows && props.decoderSwd) {
+    if (props.swdRows && props.decoderSwd) {
       const chIdx = visible.findIndex(c => c.id === props.decoderSwd?.swdio);
       if (chIdx >= 0) {
         const color = visible[chIdx]?.color || CHANNEL_COLORS[props.decoderSwd.swdio];
@@ -430,7 +430,7 @@ export function LaCanvas(props: Props) {
         });
       }
     }
-    if (props.decoderTab === "jtag" && props.jtagRows && props.decoderJtag) {
+    if (props.jtagRows && props.decoderJtag) {
       const tmsChIdx = visible.findIndex(c => c.id === props.decoderJtag?.tms);
       if (tmsChIdx >= 0) {
         const color = visible[tmsChIdx]?.color || CHANNEL_COLORS[props.decoderJtag.tms];
@@ -441,7 +441,7 @@ export function LaCanvas(props: Props) {
         });
       }
     }
-    if (props.decoderTab === "modbus" && props.modbusRows && props.decoderModbus) {
+    if (props.modbusRows && props.decoderModbus) {
       const chIdx = visible.findIndex(c => c.id === props.decoderModbus?.ch);
       if (chIdx >= 0) {
         const color = visible[chIdx]?.color || CHANNEL_COLORS[props.decoderModbus.ch];
@@ -451,7 +451,7 @@ export function LaCanvas(props: Props) {
         });
       }
     }
-    if (props.decoderTab === "lin" && props.linRows && props.decoderLin) {
+    if (props.linRows && props.decoderLin) {
       const chIdx = visible.findIndex(c => c.id === props.decoderLin?.ch);
       if (chIdx >= 0) {
         const color = visible[chIdx]?.color || CHANNEL_COLORS[props.decoderLin.ch];

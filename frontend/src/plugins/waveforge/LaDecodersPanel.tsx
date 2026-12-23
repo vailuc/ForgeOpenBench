@@ -84,10 +84,9 @@ export function LaDecodersPanel({ frozenBuf, sampleRate, capture, panSample, zoo
     const cap = capture ?? { samples: effectiveBuf, sampleRate: effectiveRate, width: 8, source: "live", importedAt: new Date().toISOString() };
     const results = autoDetectLaProtocolMulti(cap);
     setLastAutoDetect(results);
-    // Apply the top result
-    const result = results[0];
-    if (result) {
-      const patch: Partial<{ tab: DecoderTab; uart: UartConfig; i2c: I2cConfig; spi: SpiConfig; can: CanConfig; onewire: OneWireConfig; swd: SwdConfig; jtag: JtagConfig; modbus: ModbusConfig; lin: LinConfig }> = { tab: result.tab };
+    // Apply ALL detected protocol configs at once so every protocol is decoded
+    const patch: Partial<{ tab: DecoderTab; uart: UartConfig; i2c: I2cConfig; spi: SpiConfig; can: CanConfig; onewire: OneWireConfig; swd: SwdConfig; jtag: JtagConfig; modbus: ModbusConfig; lin: LinConfig }> = {};
+    for (const result of results) {
       if (result.uart) patch.uart = result.uart;
       if (result.i2c) patch.i2c = result.i2c;
       if (result.spi) patch.spi = { ...result.spi, csActiveLow: spi.csActiveLow };
@@ -97,8 +96,10 @@ export function LaDecodersPanel({ frozenBuf, sampleRate, capture, panSample, zoo
       if (result.jtag) patch.jtag = result.jtag;
       if (result.modbus) patch.modbus = result.modbus;
       if (result.lin) patch.lin = result.lin;
-      handleChange(patch);
     }
+    // Switch to the top result's tab for the strip view
+    if (results[0]) patch.tab = results[0].tab;
+    handleChange(patch);
   }, [effectiveBuf, effectiveRate, capture, handleChange, spi.csActiveLow]);
 
   const applyAutoDetectResult = useCallback((result: AutoDetectResult) => {
@@ -123,62 +124,69 @@ export function LaDecodersPanel({ frozenBuf, sampleRate, capture, panSample, zoo
     const end = pan + range;
     const items: TicketItem[] = [];
     const clamp = (s: number) => Math.max(start, Math.min(s, end));
-    if (tab === "uart" && uartRows) {
-      uartRows.forEach(r => items.push({ sample: clamp(r.sample), endSample: clamp(r.endSample), label: `0x${r.byte.toString(16).padStart(2, "0").toUpperCase()}`, error: r.error, bitSamples: r.bitSamples }));
-    } else if (tab === "i2c" && i2cRows) {
+    if (uartRows) {
+      uartRows.forEach(r => items.push({ sample: clamp(r.sample), endSample: clamp(r.endSample), label: `[UART] 0x${r.byte.toString(16).padStart(2, "0").toUpperCase()}`, error: r.error, bitSamples: r.bitSamples }));
+    }
+    if (i2cRows) {
       i2cRows.forEach(r => {
-        let label = "";
-        if (r.type === "start") label = "START";
-        else if (r.type === "repeated-start") label = "R-START";
-        else if (r.type === "stop") label = "STOP";
-        else if (r.type === "byte" && r.addr !== undefined) label = `A${r.addr.toString(16).padStart(2, "0")}${r.rw === "read" ? "R" : "W"}`;
-        else if (r.type === "byte" && r.data !== undefined) label = `0x${r.data.toString(16).padStart(2, "0")}`;
-        else if (r.type === "ack") label = "ACK";
-        else if (r.type === "nack") label = "NACK";
+        let label = "[I2C] ";
+        if (r.type === "start") label += "START";
+        else if (r.type === "repeated-start") label += "R-START";
+        else if (r.type === "stop") label += "STOP";
+        else if (r.type === "byte" && r.addr !== undefined) label += `A${r.addr.toString(16).padStart(2, "0")}${r.rw === "read" ? "R" : "W"}`;
+        else if (r.type === "byte" && r.data !== undefined) label += `0x${r.data.toString(16).padStart(2, "0")}`;
+        else if (r.type === "ack") label += "ACK";
+        else if (r.type === "nack") label += "NACK";
         items.push({ sample: clamp(r.startSample), endSample: clamp(r.endSample), label, error: r.type === "nack", bitSamples: r.bitSamples });
       });
-    } else if (tab === "spi" && spiRows) {
+    }
+    if (spiRows) {
       const digits = 8 / 4;
       spiRows.forEach(r => {
         const parts: string[] = [];
         if (r.mosi !== undefined) parts.push(`M0x${r.mosi.toString(16).padStart(digits, "0").toUpperCase()}`);
         if (r.miso !== undefined) parts.push(`S0x${r.miso.toString(16).padStart(digits, "0").toUpperCase()}`);
-        const label = parts.join(" ");
-        items.push({ sample: clamp(r.startSample), endSample: clamp(r.endSample), label, error: false, bitSamples: r.bitSamples });
+        items.push({ sample: clamp(r.startSample), endSample: clamp(r.endSample), label: `[SPI] ${parts.join(" ")}`, error: false, bitSamples: r.bitSamples });
       });
-    } else if (tab === "can" && canRows) {
-      canRows.forEach(r => items.push({ sample: clamp(r.startSample), endSample: clamp(r.endSample), label: `${r.extended ? "Ext" : "Std"} ID 0x${r.id.toString(16).toUpperCase()}`, error: !!r.error, bitSamples: r.bitSamples }));
-    } else if (tab === "onewire" && oneWireRows) {
+    }
+    if (canRows) {
+      canRows.forEach(r => items.push({ sample: clamp(r.startSample), endSample: clamp(r.endSample), label: `[CAN] ${r.extended ? "Ext" : "Std"} ID 0x${r.id.toString(16).toUpperCase()}`, error: !!r.error, bitSamples: r.bitSamples }));
+    }
+    if (oneWireRows) {
       oneWireRows.forEach(r => {
-        let label = "";
-        if (r.type === "reset") label = "RST";
-        else if (r.type === "presence") label = "PRES";
-        else if (r.type === "byte" && r.value !== undefined) label = `0x${r.value.toString(16).padStart(2, "0").toUpperCase()}`;
+        let label = "[1W] ";
+        if (r.type === "reset") label += "RST";
+        else if (r.type === "presence") label += "PRES";
+        else if (r.type === "byte" && r.value !== undefined) label += `0x${r.value.toString(16).padStart(2, "0").toUpperCase()}`;
         items.push({ sample: clamp(r.startSample), endSample: clamp(r.endSample), label, error: false, bitSamples: r.bitSamples });
       });
-    } else if (tab === "swd" && swdRows) {
+    }
+    if (swdRows) {
       swdRows.forEach(r => {
-        let label = "";
-        if (r.type === "reset") label = "RST";
-        else if (r.type === "request") label = `${r.read ? "R" : "W"}${r.apnDp === 1 ? "AP" : "DP"} 0x${r.addr!.toString(16)}`;
-        else if (r.type === "data" && r.data !== undefined) label = `0x${r.data.toString(16).padStart(8, "0").toUpperCase()}`;
+        let label = "[SWD] ";
+        if (r.type === "reset") label += "RST";
+        else if (r.type === "request") label += `${r.read ? "R" : "W"}${r.apnDp === 1 ? "AP" : "DP"} 0x${r.addr!.toString(16)}`;
+        else if (r.type === "data" && r.data !== undefined) label += `0x${r.data.toString(16).padStart(8, "0").toUpperCase()}`;
         items.push({ sample: clamp(r.startSample), endSample: clamp(r.endSample), label, error: r.type === "data" && r.ok === false, bitSamples: r.bitSamples });
       });
-    } else if (tab === "jtag" && jtagRows) {
+    }
+    if (jtagRows) {
       jtagRows.forEach(r => {
-        let label = "";
-        if (r.type === "reset") label = "RST";
-        else if (r.type === "state") label = r.state ?? "";
-        else if (r.type === "shift" && r.tdi !== undefined) label = `${r.register} 0x${r.tdi.toString(16).padStart(Math.ceil((r.bits ?? 1) / 4), "0").toUpperCase()}`;
+        let label = "[JTAG] ";
+        if (r.type === "reset") label += "RST";
+        else if (r.type === "state") label += r.state ?? "";
+        else if (r.type === "shift" && r.tdi !== undefined) label += `${r.register} 0x${r.tdi.toString(16).padStart(Math.ceil((r.bits ?? 1) / 4), "0").toUpperCase()}`;
         items.push({ sample: clamp(r.startSample), endSample: clamp(r.endSample), label, error: false, bitSamples: r.bitSamples });
       });
-    } else if (tab === "modbus" && modbusRows) {
-      modbusRows.forEach(r => items.push({ sample: clamp(r.startSample), endSample: clamp(r.endSample), label: `A${r.addr} F${r.func.toString(16).padStart(2, "0").toUpperCase()}`, error: !r.crcOk, bitSamples: r.bitSamples }));
-    } else if (tab === "lin" && linRows) {
-      linRows.forEach(r => items.push({ sample: clamp(r.startSample), endSample: clamp(r.endSample), label: `ID 0x${r.id.toString(16).padStart(2, "0").toUpperCase()}`, error: !r.parityOk || !r.checksumOk, bitSamples: r.bitSamples }));
     }
-    return items.filter(r => r.endSample > start && r.sample < end);
-  }, [tab, uartRows, i2cRows, spiRows, canRows, oneWireRows, swdRows, jtagRows, modbusRows, linRows, panSample, zoomSamples, capture]);
+    if (modbusRows) {
+      modbusRows.forEach(r => items.push({ sample: clamp(r.startSample), endSample: clamp(r.endSample), label: `[MB] A${r.addr} F${r.func.toString(16).padStart(2, "0").toUpperCase()}`, error: !r.crcOk, bitSamples: r.bitSamples }));
+    }
+    if (linRows) {
+      linRows.forEach(r => items.push({ sample: clamp(r.startSample), endSample: clamp(r.endSample), label: `[LIN] ID 0x${r.id.toString(16).padStart(2, "0").toUpperCase()}`, error: !r.parityOk || !r.checksumOk, bitSamples: r.bitSamples }));
+    }
+    return items.filter(r => r.endSample > start && r.sample < end).sort((a, b) => a.sample - b.sample);
+  }, [uartRows, i2cRows, spiRows, canRows, oneWireRows, swdRows, jtagRows, modbusRows, linRows, panSample, zoomSamples, capture]);
 
   const jsx = (
     <div className="flex flex-col h-full min-h-0">
