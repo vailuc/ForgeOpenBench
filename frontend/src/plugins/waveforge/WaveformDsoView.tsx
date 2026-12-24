@@ -19,7 +19,7 @@ import {
   makeDrawCursors, makeDrawZoomBox, makeDrawFftPeaks,
 } from "./canvasOverlays";
 import { renderNow } from "./renderEngine";
-import { handleAcquireMode } from "./acquireModes";
+import { handleAcquireMode, MAX_SCOPE_SAMPLES } from "./acquireModes";
 import { timeAxisValues, freqAxisValues, makeVoltAxisValues } from "./axisFormatters";
 import {
   notifyStarted, notifyStopped, notifySingle, notifyRolling, notifyAveraging,
@@ -797,10 +797,11 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
       filtRing2.current = filtRing2.current.slice(-ch2Buf.current.length);
     }
 
-    // Window trim
+    // Keep two windows, so that there is a trigger with a complete window around it.
+    // The running capture keeps the handler it started with, so read the current s/div.
     const dt = 1 / chunk.rate;
-    const MAX_SAMPLES = 200_000;
-    const maxSamples = Math.min(Math.ceil(windowMs / 1000 / dt), MAX_SAMPLES);
+    const windowMs = sDivToWindowMs(horizontalRef.current.sDiv);
+    const maxSamples = Math.min(Math.ceil(windowMs / 1000 / dt) * 2, MAX_SCOPE_SAMPLES);
     if (ch1Buf.current.length > maxSamples) {
       ch1Buf.current = ch1Buf.current.slice(-maxSamples);
       ch2Buf.current = ch2Buf.current.slice(-maxSamples);
@@ -878,7 +879,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
       setTriggerLevel: (level) => setTrigger(prev => ({ ...prev, level })),
       stop,
     });
-  }, [vpp, windowMs]);
+  }, [vpp]);
 
   // Start / stop
   const start = useCallback(async () => {
@@ -921,7 +922,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
       dataOffRef.current = transport.onData(pushData);
       await transport.start();
       runningRef.current = true;
-      setAcquireMode("running");
+      setAcquireMode(horizontalRef.current.acquireMode === "average" && !horizontalRef.current.rollMode ? "averaging" : "running");
     } catch (e) {
       runningRef.current = false;
       setAcquireMode("stopped");
