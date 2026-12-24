@@ -230,11 +230,12 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
   const yMin = yOffset - ch1Vertical.vDiv * 5;
   const yMax = yOffset + ch1Vertical.vDiv * 5;
   // Use the widest range where V/div does not limit what is shown (FFT and XY scale
-  // themselves) and while AutoSet measures, so neither works on a clipped signal
+  // themselves), while AutoSet measures, and for AC coupling: it is done in software, so the
+  // DC it hides still reaches the ADC. None of them should work on a clipped signal.
   const [autoRanging, setAutoRanging] = useState(false);
   const widestRange = autoRanging || viewMode !== "time";
-  const range1 = widestRange ? MAX_RANGE_VPP : inputRangeVpp(yMin, yMax, ch1Vertical.probe);
-  const range2 = widestRange ? MAX_RANGE_VPP : inputRangeVpp(yMin, yMax, ch2Vertical.probe);
+  const range1 = widestRange || ch1Vertical.coupling === "ac" ? MAX_RANGE_VPP : inputRangeVpp(yMin, yMax, ch1Vertical.probe);
+  const range2 = widestRange || ch2Vertical.coupling === "ac" ? MAX_RANGE_VPP : inputRangeVpp(yMin, yMax, ch2Vertical.probe);
   const wantedRangeRef = useRef({ ch1: range1, ch2: range2 });
   wantedRangeRef.current = { ch1: range1, ch2: range2 };
   // Ranges the hardware was last configured with; samples are scaled by these

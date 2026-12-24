@@ -154,6 +154,12 @@ describe("WaveformDsoView input range", () => {
     expect(scope.last().voltage_range).toBe(10);
   });
 
+  it("keeps the widest range on an AC coupled channel, whose DC still reaches the ADC", async () => {
+    const scope = fakeScope(0.4);
+    await run(scope, { ch1Vertical: vertical({ vDiv: 0.1, coupling: "ac" }), ch2Vertical: vertical({ vDiv: 0.1 }) });
+    expect(scope.last()).toMatchObject({ voltage_range: 10, voltage_range_ch2: 1 });
+  });
+
   it("AutoSet measures a signal that clips on the current range", async () => {
     const scope = fakeScope(2);
     await run(scope, { ch1Vertical: vertical({ vDiv: 0.1 }) });
