@@ -1,7 +1,6 @@
 import type uPlot from "uplot";
 import type { TraceSnapshot, MathState, HorizontalState, TriggerState, VerticalState } from "./scopeTypes";
 import { fftMagnitude } from "./fftEngine";
-import { findTriggerTime } from "./acquireModes";
 import { MAX_PHOSPHOR_TRACES } from "./canvasOverlays";
 
 export interface RenderCtx {
@@ -25,6 +24,7 @@ export interface RenderCtx {
   renderRateT0Ref: { current: number };
 }
 
+// Most recent trigger with a complete window around it: 25% of the samples before, 75% after.
 export function findTriggerIndex(buf: number[], trigger: TriggerState, sampleRate: number, searchWindowSamples?: number): number {
   if (buf.length < 100) return -1;
   const level = trigger.level;
@@ -32,8 +32,10 @@ export function findTriggerIndex(buf: number[], trigger: TriggerState, sampleRat
   const sr = sampleRate || 4_000_000;
   const defaultWindow = Math.max(500, Math.ceil(sr * 0.001));
   const windowSamples = searchWindowSamples ? Math.max(100, searchWindowSamples) : defaultWindow;
-  const checkStart = Math.max(0, buf.length - windowSamples);
-  for (let i = buf.length - 1; i > checkStart; i--) {
+  const preTrigger = Math.floor(windowSamples * 0.25);
+  const newest = buf.length - (windowSamples - preTrigger);
+  const oldest = Math.max(1, preTrigger, buf.length - windowSamples * 2);
+  for (let i = newest; i >= oldest; i--) {
     const prev = buf[i - 1], curr = buf[i];
     if (slope === "rise" && prev <= level && curr > level) return i;
     if (slope === "fall" && prev >= level && curr < level) return i;
@@ -61,6 +63,13 @@ export function renderNow(
   const width = plot.width ?? 1000;
   const target = Math.max(1000, width * 2);
   const vm = ctx.viewMode;
+
+  if (vm !== "time") {
+    // FFT and XY work on the latest window; the buffer holds more
+    const windowSamples = Math.max(100, Math.ceil(ctx.windowMs / 1000 * (ctx.sampleRateRef.current || 4_000_000)));
+    ch1 = ch1.slice(-windowSamples);
+    ch2 = ch2.slice(-windowSamples);
+  }
 
   if (vm === "fft") {
     const src = ctx.mathRef.current.sourceA === "ch2" ? ch2 : ch1;
@@ -103,9 +112,11 @@ export function renderNow(
   const isPeak = ctx.horizontalRef.current.acquireMode === "peak";
   let r1 = ch1, r2 = ch2;
   if (isPeak && n > target) {
-    const step = Math.floor(n / target);
+    // The buffer holds more than one window; show the latest one
+    const first = Math.max(0, n - Math.ceil(ctx.windowMs / 1000 / dt));
+    const step = Math.max(1, Math.floor((n - first) / target));
     r1 = []; r2 = [];
-    for (let i = 0; i < n; i += step) {
+    for (let i = first; i < n; i += step) {
       const end = Math.min(i + step, n);
       let min1 = ch1[i], max1 = ch1[i];
       let min2 = ch2[i], max2 = ch2[i];
@@ -145,7 +156,7 @@ export function renderNow(
     console.log(`[DSO] live window: ${liveWindowMs}ms / ${liveWindowSamples} samples, full: ${ctx.windowMs}ms / ${fullWindowSamples} samples, roll=${rollMode}`);
   }
   const tIdx = rollMode ? -1 : findTriggerIndex(tSrc, ctx.triggerRef.current, ctx.sampleRateRef.current, liveWindowSamples);
-  const alignTrigger = !rollMode && tIdx >= 0 && rn > liveWindowSamples;
+  const alignTrigger = !rollMode && tIdx >= 0 && rn >= liveWindowSamples;
   let triggerTime = -1;
   let s1 = r1, s2 = r2, sM = mathArr;
   let startIdx = 0;
@@ -157,7 +168,9 @@ export function renderNow(
     s1 = r1.slice(startIdx, endIdx);
     s2 = r2.slice(startIdx, endIdx);
     sM = mathArr.slice(startIdx, endIdx);
-    triggerTime = findTriggerTime(tSrc, ctx.triggerRef.current, sr, ctx.windowMs);
+    // Interpolate between the samples on both sides of the crossing
+    const prev = tSrc[tIdx - 1], curr = tSrc[tIdx];
+    triggerTime = (tIdx - 1 + (ctx.triggerRef.current.level - prev) / (curr - prev)) * dt;
   } else if (rn > liveWindowSamples) {
     // No trigger found: show the latest live data instead of the oldest full-window data
     startIdx = rn - liveWindowSamples;

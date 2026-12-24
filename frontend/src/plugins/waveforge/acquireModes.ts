@@ -1,4 +1,8 @@
 import type { TraceSnapshot, TriggerState, HorizontalState } from "./scopeTypes";
+import { findTriggerIndex as findCompleteTrigger } from "./renderEngine";
+
+// Most samples the scope view keeps per channel
+export const MAX_SCOPE_SAMPLES = 200_000;
 
 export type AcquireMode = "stopped" | "running" | "single-armed" | "single-held" | "rolling" | "averaging";
 
@@ -84,15 +88,20 @@ export function handleAcquireMode(ctx: AcquireCtx): void {
   }
 
   if (ctx.mode === "averaging") {
-    if (detectTrigger(ctx.sourceBuf, ctx.triggerRef.current, ctx.sampleRateRef.current, ctx.windowMs)) {
-      const n = ctx.ch1Buf.length;
-      if (ctx.avgAccumCountRef.current === 0) {
+    // Average windows with the trigger at the same place. The buffer must hold two windows
+    // for that, so very long windows are averaged over their first part.
+    const n = Math.max(100, Math.min(Math.ceil(ctx.windowMs / 1000 * ctx.sampleRateRef.current), MAX_SCOPE_SAMPLES / 2));
+    const tIdx = findCompleteTrigger(ctx.sourceBuf, ctx.triggerRef.current, ctx.sampleRateRef.current, n);
+    if (tIdx >= 0) {
+      const start = tIdx - Math.floor(n * 0.25);
+      if (ctx.avgAccumCountRef.current === 0 || ctx.avgBuf1Ref.current.length !== n) {
+        ctx.avgAccumCountRef.current = 0;
         ctx.avgBuf1Ref.current = new Array(n).fill(0);
         ctx.avgBuf2Ref.current = new Array(n).fill(0);
       }
       for (let i = 0; i < n; i++) {
-        ctx.avgBuf1Ref.current[i] += ctx.ch1Buf[i];
-        ctx.avgBuf2Ref.current[i] += ctx.ch2Buf[i];
+        ctx.avgBuf1Ref.current[i] += ctx.ch1Buf[start + i];
+        ctx.avgBuf2Ref.current[i] += ctx.ch2Buf[start + i];
       }
       ctx.avgAccumCountRef.current++;
       const targetCount = ctx.horizontalRef.current.averageCount;
