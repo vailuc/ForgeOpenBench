@@ -15,7 +15,8 @@ export interface UsbConfig {
   mode: UsbCaptureMode;
   sample_rate_hz: number;
   sample_width: 8 | 16;
-  voltage_range?: number; // Vpp for DSO mode (5, 2.5, 1, 0.5)
+  voltage_range?: number; // Vpp for DSO mode (10, 5, 2, 1)
+  voltage_range_ch2?: number; // CH2 Vpp (default: same as voltage_range)
   test_signal?: string; // "off", "1kHz", "10kHz", "100kHz"
   sigrok?: boolean;
   sigrok_driver?: string;

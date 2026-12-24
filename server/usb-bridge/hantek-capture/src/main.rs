@@ -181,10 +181,12 @@ fn hantek_setup(
     handle: &mut DeviceHandle<GlobalContext>,
     rate_hz: u32,
     vpp: f64,
+    vpp_ch2: f64,
     test_freq_hz: u32,
 ) -> Result<()> {
     let rate_code = rate_code_for_hz(rate_hz);
     let volt_code = volt_code_for_vpp(vpp);
+    let volt_code_ch2 = volt_code_for_vpp(vpp_ch2);
 
     let cmd = |name: &str, req: u8, data: &[u8]| -> Result<()> {
         handle.write_control(0x40, req, 0, 0, data, Duration::from_secs(1))
@@ -203,7 +205,7 @@ fn hantek_setup(
     // Configure
     cmd("CH0_RANGE", CMD_SET_CH0_RANGE, &[volt_code])?;
     thread::sleep(Duration::from_millis(10));
-    cmd("CH1_RANGE", CMD_SET_CH1_RANGE, &[volt_code])?;
+    cmd("CH1_RANGE", CMD_SET_CH1_RANGE, &[volt_code_ch2])?;
     thread::sleep(Duration::from_millis(10));
     cmd("SAMPLERATE", CMD_SET_SAMPLERATE, &[rate_code])?;
     thread::sleep(Duration::from_millis(10));
@@ -218,7 +220,7 @@ fn hantek_setup(
     // Start sampling
     cmd("START", CMD_STOP, &[0x01])?;
 
-    eprintln!("[hantek-capture] Setup OK: rate={rate_hz} vpp={vpp}V test={test_freq_hz}Hz");
+    eprintln!("[hantek-capture] Setup OK: rate={rate_hz} vpp={vpp}V vpp_ch2={vpp_ch2}V test={test_freq_hz}Hz");
     Ok(())
 }
 
@@ -304,6 +306,7 @@ struct Args {
     firmware: Option<String>,
     rate_hz: u32,
     vpp: f64,
+    vpp_ch2: f64,
     test_freq_hz: u32,
     read_size: usize,
 }
@@ -315,6 +318,7 @@ fn parse_args() -> Result<Args> {
     let mut firmware: Option<String> = None;
     let mut rate_hz = 4_000_000u32;
     let mut vpp = 1.0f64;
+    let mut vpp_ch2: Option<f64> = None;
     let mut test_freq_hz = 0u32;
     let mut read_size = 39_936usize; // 512*78 = 40KB (roll mode, tuned for <10ms frame time)
 
@@ -325,6 +329,7 @@ fn parse_args() -> Result<Args> {
             "--firmware" => firmware = args.next(),
             "--rate" => rate_hz = args.next().unwrap_or_default().parse()?,
             "--vpp" => vpp = args.next().unwrap_or_default().parse()?,
+            "--vpp-ch2" => vpp_ch2 = Some(args.next().unwrap_or_default().parse()?),
             "--test-freq" => test_freq_hz = args.next().unwrap_or_default().parse()?,
             "--read-size" => read_size = args.next().unwrap_or_default().parse()?,
             "--help" | "-h" => {
@@ -334,6 +339,7 @@ fn parse_args() -> Result<Args> {
                 eprintln!("  --firmware PATH     Intel HEX firmware to upload");
                 eprintln!("  --rate HZ           Sample rate in Hz (default 4000000)");
                 eprintln!("  --vpp VOLTS         Voltage range Vpp: 10|5|2|1 (default 1)");
+                eprintln!("  --vpp-ch2 VOLTS     CH2 voltage range Vpp (default: same as --vpp)");
                 eprintln!("  --test-freq HZ      Test signal frequency, 0=off (default 0)");
                 eprintln!("  --read-size BYTES   USB bulk read size (default 39936)");
                 std::process::exit(0);
@@ -342,7 +348,7 @@ fn parse_args() -> Result<Args> {
         }
     }
 
-    Ok(Args { vid, pid, firmware, rate_hz, vpp, test_freq_hz, read_size })
+    Ok(Args { vid, pid, firmware, rate_hz, vpp, vpp_ch2: vpp_ch2.unwrap_or(vpp), test_freq_hz, read_size })
 }
 
 // ── Main ───────────────────────────────────────────────────────────────
@@ -365,7 +371,7 @@ fn main() -> Result<()> {
     eprintln!("[hantek-capture] Device open, configuring...");
 
     // Phase 2: configure Hantek
-    hantek_setup(&mut handle, args.rate_hz, args.vpp, args.test_freq_hz)?;
+    hantek_setup(&mut handle, args.rate_hz, args.vpp, args.vpp_ch2, args.test_freq_hz)?;
 
     // Phase 3: capture
     capture_loop(&mut handle, args.rate_hz, args.read_size)?;

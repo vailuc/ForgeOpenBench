@@ -268,6 +268,7 @@ class CaptureConfig:
     sample_rate_hz: int = 12_000_000
     sample_width: int = 16    # 8 or 16
     voltage_range: float = 1.0  # Vpp for DSO
+    voltage_range_ch2: Optional[float] = None  # CH2 Vpp; None = same as voltage_range
     test_signal: str = "off"   # "off", "32 Hz".."100 kHz"
     sigrok: bool = False
     sigrok_driver: str = ""
@@ -418,6 +419,11 @@ def _hantek_set_test_signal(dev: usb.core.Device, freq_hz: int) -> bool:
         log.error(f"Hantek calibration pulse setup failed: {e}")
         return False
 
+def _ch2_range(cfg) -> float:
+    """CH2 input range in Vpp; clients that send only voltage_range get it on both channels."""
+    return cfg.voltage_range if cfg.voltage_range_ch2 is None else cfg.voltage_range_ch2
+
+
 def _hantek_setup(dev: usb.core.Device, cfg) -> bool:
     """Send Hantek scope vendor commands before capture: voltage range, samplerate, start.
     Protocol: wValue=0, wIndex=0, data=bytes([param]) — firmware reads EP0BUF[0].
@@ -427,17 +433,11 @@ def _hantek_setup(dev: usb.core.Device, cfg) -> bool:
     rate_code = HANTEK_SAMPLERATE_MAP[best_hz]
 
     # Map frontend vpp to Hantek code: code 1=±5V(10Vpp), 2=±2.5V(5Vpp), 5=±1V(2Vpp), 10=±500mV(1Vpp)
+    volt_codes = {10.0: 1, 5.0: 2, 2.0: 5, 1.0: 10}
     voltage_range = getattr(cfg, 'voltage_range', 2.0)
-    if voltage_range == 10.0:
-        volt_code = 1
-    elif voltage_range == 5.0:
-        volt_code = 2
-    elif voltage_range == 2.0:
-        volt_code = 5
-    elif voltage_range == 1.0:
-        volt_code = 10
-    else:
-        volt_code = 5
+    voltage_range_ch2 = _ch2_range(cfg)
+    volt_code = volt_codes.get(voltage_range, 5)
+    volt_code_ch2 = volt_codes.get(voltage_range_ch2, 5)
 
     # Ensure interface is claimed (idempotent if already claimed by handle_usb_connect)
     try:
@@ -474,7 +474,7 @@ def _hantek_setup(dev: usb.core.Device, cfg) -> bool:
     if not _cmd("CH0_RANGE", HANTEK_SET_CH0_RANGE, bytes([volt_code])):
         return False
     time.sleep(0.01)
-    if not _cmd("CH1_RANGE", HANTEK_SET_CH1_RANGE, bytes([volt_code])):
+    if not _cmd("CH1_RANGE", HANTEK_SET_CH1_RANGE, bytes([volt_code_ch2])):
         return False
     time.sleep(0.01)
     if not _cmd("SAMPLERATE", HANTEK_SET_SAMPLERATE, bytes([rate_code])):
@@ -498,7 +498,7 @@ def _hantek_setup(dev: usb.core.Device, cfg) -> bool:
     if not _cmd("START", HANTEK_START, b"\x01"):
         return False
 
-    log.info(f"Hantek setup OK: rate_code={rate_code} ({best_hz//1000}kHz) volt_code={volt_code} ({voltage_range}V)")
+    log.info(f"Hantek setup OK: rate_code={rate_code} ({best_hz//1000}kHz) volt_code={volt_code} ({voltage_range}V) volt_code_ch2={volt_code_ch2} ({voltage_range_ch2}V)")
     return True
 
 
@@ -559,6 +559,7 @@ def _capture_loop_rust() -> None:
         "--pid", f"0x{pid:04x}",
         "--rate", str(cfg.sample_rate_hz),
         "--vpp", str(cfg.voltage_range),
+        "--vpp-ch2", str(_ch2_range(cfg)),
         "--read-size", str(target),
     ]
 
@@ -1077,6 +1078,7 @@ async def handle_usb_configure(_ws: WebSocketServerProtocol, req: dict) -> dict:
     state.config.sigrok          = req.get("sigrok", state.config.sigrok)
     state.config.sigrok_driver   = req.get("sigrok_driver", state.config.sigrok_driver)
     state.config.voltage_range = req.get("voltage_range", state.config.voltage_range)
+    state.config.voltage_range_ch2 = req.get("voltage_range_ch2")
     state.config.test_signal     = req.get("test_signal", state.config.test_signal)
     req_mode = req.get("mode", state.config.mode)
     state.config.mode = req_mode
