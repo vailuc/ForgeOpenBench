@@ -16,6 +16,7 @@ export interface AcquireCtx {
   sampleRateRef: { current: number };
   plotThrottleRef: { current: number };
   triggerArmedRef: { current: boolean };
+  lastTriggerAtRef: { current: number }; // when the last trigger was shown (performance.now)
   smartStateRef: { current: "auto" | "locked" };
   smartTriggerCountRef: { current: number };
   smartMissCountRef: { current: number };
@@ -68,6 +69,11 @@ export function findTriggerTime(buf: number[], trigger: TriggerState, sampleRate
 }
 
 export function handleAcquireMode(ctx: AcquireCtx): void {
+  // Holdoff: after a shown trigger, keep the trace until the holdoff time has passed.
+  // Auto trigger and roll mode run freely, so it does not apply to them.
+  if (ctx.mode !== "rolling" && ctx.triggerRef.current.mode !== "auto"
+    && ctx.nowPerf - ctx.lastTriggerAtRef.current < ctx.triggerRef.current.holdoff * 1000) return;
+
   if (ctx.mode === "single-armed") {
     if (detectTrigger(ctx.sourceBuf, ctx.triggerRef.current, ctx.sampleRateRef.current, ctx.windowMs)) {
       ctx.setAcquireMode("single-held");
@@ -90,6 +96,7 @@ export function handleAcquireMode(ctx: AcquireCtx): void {
       }
       ctx.avgAccumCountRef.current++;
       const targetCount = ctx.horizontalRef.current.averageCount;
+      ctx.lastTriggerAtRef.current = ctx.nowPerf;
       if (ctx.avgAccumCountRef.current >= targetCount) {
         const divisor = ctx.avgAccumCountRef.current;
         const avg1 = ctx.avgBuf1Ref.current.map(v => v / divisor);
@@ -163,6 +170,7 @@ export function handleAcquireMode(ctx: AcquireCtx): void {
     } else if (tmode === "normal") {
       const triggered = detectTrigger(ctx.sourceBuf, ctx.triggerRef.current, ctx.sampleRateRef.current, ctx.windowMs);
       if (triggered && ctx.triggerArmedRef.current) {
+        ctx.lastTriggerAtRef.current = ctx.nowPerf;
         ctx.renderNow(ctx.ch1Buf, ctx.ch2Buf);
         ctx.triggerArmedRef.current = false;
         ctx.normalMissCountRef.current = 0;
@@ -199,6 +207,7 @@ export function handleAcquireMode(ctx: AcquireCtx): void {
       if (ctx.smartStateRef.current === "auto") {
         ctx.renderNow(ctx.ch1Buf, ctx.ch2Buf);
         if (triggered) {
+          ctx.lastTriggerAtRef.current = ctx.nowPerf;
           ctx.smartTriggerCountRef.current++;
           if (ctx.smartTriggerCountRef.current > 6) {
             ctx.smartStateRef.current = "locked";
@@ -210,6 +219,7 @@ export function handleAcquireMode(ctx: AcquireCtx): void {
         }
       } else {
         if (triggered) {
+          ctx.lastTriggerAtRef.current = ctx.nowPerf;
           ctx.renderNow(ctx.ch1Buf, ctx.ch2Buf);
           ctx.smartMissCountRef.current = 0;
         } else {

@@ -97,6 +97,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
   const singleArmedRef = useRef(false);
   const singleJustTriggeredRef = useRef(false);
   const triggerArmedRef = useRef(true); // for Normal mode: re-arm after signal leaves trigger zone
+  const lastTriggerAtRef = useRef(-Infinity); // for trigger holdoff
   // Smart trigger state machine
   const smartStateRef = useRef<"auto" | "locked">("auto");
   const smartTriggerCountRef = useRef(0); // consecutive triggered evaluations in auto sub-state
@@ -827,6 +828,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
       sampleRateRef,
       plotThrottleRef,
       triggerArmedRef,
+      lastTriggerAtRef,
       smartStateRef,
       smartTriggerCountRef,
       smartMissCountRef,
@@ -868,6 +870,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
     filtRing2.current = [];
     plotThrottleRef.current = 0;
     triggerArmedRef.current = true;
+    lastTriggerAtRef.current = -Infinity;
     smartStateRef.current = "auto";
     smartTriggerCountRef.current = 0;
     smartMissCountRef.current = 0;
