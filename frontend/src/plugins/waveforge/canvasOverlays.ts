@@ -311,3 +311,17 @@ export function makeDrawZoomBox(
     ctx.restore();
   };
 }
+
+// Joins XY points in the order they were sampled; uPlot's default path assumes X only increases.
+export const xyPaths: uPlot.Series.PathBuilder = (plot, seriesIdx) => {
+  const xs = plot.data[0];
+  const ys = plot.data[seriesIdx];
+  const stroke = new Path2D();
+  for (let i = 0; i < xs.length; i++) {
+    const x = plot.valToPos(xs[i], "x", true);
+    const y = plot.valToPos(ys[i]!, "y", true);
+    if (i === 0) stroke.moveTo(x, y);
+    else stroke.lineTo(x, y);
+  }
+  return { stroke };
+};
