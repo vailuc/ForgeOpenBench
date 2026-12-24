@@ -364,9 +364,6 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
     // Canvas overlay hooks (factory functions capture latest refs)
     const drawTriggerLine = makeDrawTriggerLine({
       getLevel: () => triggerRef.current.level,
-      getSource: () => triggerRef.current.source,
-      getVdiv: () => ch1Vertical.vDiv,
-      getPos: (src) => (src === "ch2" ? ch2Vertical.position : ch1Vertical.position),
       viewMode: mode,
     });
     const drawPhosphor = makeDrawPhosphor({
