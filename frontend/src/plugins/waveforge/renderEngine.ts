@@ -44,6 +44,18 @@ export function findTriggerIndex(buf: number[], trigger: TriggerState, sampleRat
   return -1;
 }
 
+// Range of the data plus 5% on each side. uPlot's own X range takes the first and last
+// samples as the limits, which is wrong when X is a signal.
+function paddedRange(data: Float64Array): { min: number; max: number } {
+  let min = data[0], max = data[0];
+  for (const v of data) {
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
+  const pad = Math.max((max - min) * 0.05, 0.001);
+  return { min: min - pad, max: max + pad };
+}
+
 export function renderNow(
   ctx: RenderCtx,
   ch1: number[],
@@ -91,7 +103,11 @@ export function renderNow(
     const xs = new Float64Array(len);
     const ys = new Float64Array(len);
     for (let i = 0; i < len; i++) { xs[i] = a[i]; ys[i] = b[i]; }
-    plot.setData([xs, ys, new Float64Array(len), new Float64Array(len)]);
+    plot.batch(() => {
+      plot.setData([xs, ys, new Float64Array(len), new Float64Array(len)]);
+      plot.setScale("x", paddedRange(xs));
+      plot.setScale("y", paddedRange(ys));
+    });
     if (ctx.phosphorEnabledRef.current) {
       const snap: TraceSnapshot = {
         mode: "xy",

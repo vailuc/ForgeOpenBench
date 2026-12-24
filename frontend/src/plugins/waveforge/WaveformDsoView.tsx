@@ -16,7 +16,7 @@ import { SAMPLE_RATES_DSO, VDIV_STEPS, SDIV_STEPS, MAX_RANGE_VPP, formatSDiv, vD
 import { calcMeasurements, autoset } from "./waveformMath";
 import {
   makeDrawTriggerLine, makeDrawPhosphor, makeDrawReference,
-  makeDrawCursors, makeDrawZoomBox, makeDrawFftPeaks,
+  makeDrawCursors, makeDrawZoomBox, makeDrawFftPeaks, xyPaths,
 } from "./canvasOverlays";
 import { renderNow } from "./renderEngine";
 import { handleAcquireMode, MAX_SCOPE_SAMPLES } from "./acquireModes";
@@ -174,7 +174,8 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
   const rollingLockedSnap = useRef<TraceSnapshot | null>(null);
 
   // Derived view mode
-  const viewMode = math.enabled && math.op === "fft" ? "fft" : math.enabled && math.op === "xy" ? "xy" : "time";
+  const viewModeOf = (m: MathState): "time" | "fft" | "xy" => m.enabled && (m.op === "fft" || m.op === "xy") ? m.op : "time";
+  const viewMode = viewModeOf(math);
 
   // Sample rate (shared)
   const [sampleRate, setSampleRate] = useState(persisted?.sampleRate ?? 4_000_000);
@@ -404,14 +405,14 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
       opts = {
         width: W, height: H,
         padding: [0, 0, 0, 0],
-        scales: { x: { auto: true }, y: { auto: true } },
+        scales: { x: { time: false, auto: true }, y: { auto: true } },
         axes: [
           { stroke: "#666688", grid: { stroke: "#1A1A2E" }, label: vpp < 2 ? "mV" : "V", values: voltAxisValues },
           { stroke: "#666688", grid: { stroke: "#1A1A2E" }, label: vpp < 2 ? "mV" : "V", values: voltAxisValues },
         ],
         series: [
           {},
-          { stroke: "#4ADE80", width: 1.5, label: "XY", show: true },
+          { stroke: "#4ADE80", width: 1.5, label: "XY", show: true, paths: xyPaths, points: { show: false } },
           { stroke: "#60A5FA", width: 1.5, label: "CH2", show: false },
           { stroke: "#4ADE80", width: 1.5, label: "MATH", show: false },
         ],
@@ -839,7 +840,8 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
     // Trigger detection helper — returns crossing index or -1
     const renderCtx = {
       plotRef, overviewPlotRef,
-      viewMode: viewMode as "time" | "fft" | "xy",
+      // The running capture keeps the handler it started with, so read the current mode
+      viewMode: viewModeOf(mathRef.current),
       sampleRateRef, mathRef, phosphorEnabledRef,
       horizontalRef, triggerRef,
       ch1VerticalRef, ch2VerticalRef, windowMs,
