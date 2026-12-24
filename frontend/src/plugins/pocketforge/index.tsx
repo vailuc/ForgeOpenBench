@@ -6,6 +6,7 @@ import { MultimeterView } from "./MultimeterView";
 import { OscilloscopeView } from "./OscilloscopeView";
 import { LoggerView } from "./LoggerView";
 import { LogicAnalyzerView } from "./LogicAnalyzerView";
+import { DeviceInfoView } from "./DeviceInfoView";
 import { POKIT_MODEL_NAMES, usePokitModel } from "./pokitModel";
 import { getSharedTransport, setSharedTransport } from "./sharedTransport";
 import { BleTransport } from "./BleTransport";
@@ -14,13 +15,14 @@ import { toast } from "../../shared/hooks/useToastStore";
 import { globalBus } from "../../core/global_bus";
 import { useSettingsStore } from "../../core/settings_store";
 
-type Tab = "meter" | "datalog" | "dso" | "logic";
+type Tab = "meter" | "datalog" | "dso" | "logic" | "device";
 
 const TABS: { key: Tab; label: string }[] = [
   { key: "meter", label: "Meter" },
   { key: "datalog", label: "Data Log" },
   { key: "dso", label: "DSO" },
   { key: "logic", label: "Logic" },
+  { key: "device", label: "Device" },
 ];
 
 type TransportType = "web" | "bridge";
@@ -214,6 +216,9 @@ function PocketForgeView({ bus }: { bus: PluginBus }) {
         </div>
         <div className={`absolute inset-0 ${activeTab === "logic" ? "z-10" : "z-0 hidden"}`}>
           <LogicAnalyzerView bus={bus} isActive={activeTab === "logic"} />
+        </div>
+        <div className={`absolute inset-0 ${activeTab === "device" ? "z-10" : "z-0 hidden"}`}>
+          <DeviceInfoView isActive={activeTab === "device"} />
         </div>
       </div>
     </div>
