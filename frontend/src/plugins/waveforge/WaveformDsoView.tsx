@@ -484,7 +484,14 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
     if (!div) return;
     buildPlot(div, odiv ?? undefined);
 
-    // Trigger line Y in canvas-relative coords (matches uPlot valToPos)
+    // Mouse position in CSS pixels of the plot area, which is what posToVal and valToPos use.
+    // The canvas also holds the axes, and plot.bbox is in device pixels.
+    const mouseIn = (plot: uPlot, e: MouseEvent) => {
+      const { left, top, width, height } = plot.over.getBoundingClientRect();
+      return { mx: e.clientX - left, my: e.clientY - top, width, height };
+    };
+
+    // Trigger line Y in the plot area
     const getTriggerLineY = (): number | null => {
       const plot = plotRef.current;
       if (!plot || viewMode !== "time") return null;
@@ -499,18 +506,16 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
       if (!plot || !cursorsEnabledRef.current) return null;
       const a = cursorARef.current;
       const b = cursorBRef.current;
-      const plotLeft = plot.bbox.left;
-      const plotRight = plotLeft + plot.bbox.width;
-      const plotTop = plot.bbox.top;
-      const plotBottom = plotTop + plot.bbox.height;
+      const { width, height } = plot.over.getBoundingClientRect();
+      if (mx < 0 || mx > width || my < 0 || my > height) return null;
       const lineHit = 40;
       if (a) {
         const cx = plot.valToPos(a.x, "x");
-        if (cx != null && mx >= plotLeft && mx <= plotRight && my >= plotTop && my <= plotBottom && Math.abs(mx - cx) <= lineHit) return "a";
+        if (cx != null && Math.abs(mx - cx) <= lineHit) return "a";
       }
       if (b) {
         const cx = plot.valToPos(b.x, "x");
-        if (cx != null && mx >= plotLeft && mx <= plotRight && my >= plotTop && my <= plotBottom && Math.abs(mx - cx) <= lineHit) return "b";
+        if (cx != null && Math.abs(mx - cx) <= lineHit) return "b";
       }
       return null;
     };
@@ -524,10 +529,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
       if (e.button !== 0) return;
       const plot = plotRef.current;
       if (!plot) return;
-      const canvas = plot.ctx.canvas;
-      if (!canvas) return;
-      const canvasRect = canvas.getBoundingClientRect();
-      const my = e.clientY - canvasRect.top;
+      const { mx, my } = mouseIn(plot, e);
       const triggerY = getTriggerLineY();
       // Check if clicking near trigger line (works even during acquisition)
       if (triggerY !== null && Math.abs(my - triggerY) <= 20) {
@@ -538,7 +540,6 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
       }
       // Cursor interaction (when cursors enabled)
       if (cursorsEnabledRef.current) {
-        const mx = e.clientX - canvasRect.left;
         const hit = getCursorHit(mx, my);
         if (hit === "a") {
           isDraggingCursorARef.current = true;
@@ -580,11 +581,8 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
       if (isDraggingTriggerRef.current) {
         const plot = plotRef.current;
         if (!plot) return;
-        const canvas = plot.ctx.canvas;
-        if (!canvas) return;
-        const canvasRect = canvas.getBoundingClientRect();
-        const mouseY = e.clientY - canvasRect.top;
-        const newLevel = plot.posToVal(mouseY, "y");
+        const { my } = mouseIn(plot, e);
+        const newLevel = plot.posToVal(my, "y");
         const posOff = (triggerRef.current.source === "ch2"
           ? ch2VerticalRef.current.position * ch2VerticalRef.current.vDiv
           : ch1VerticalRef.current.position * ch1VerticalRef.current.vDiv);
@@ -599,11 +597,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
       if (isDraggingCursorARef.current || isDraggingCursorBRef.current) {
         const plot = plotRef.current;
         if (!plot) return;
-        const canvas = plot.ctx.canvas;
-        if (!canvas) return;
-        const canvasRect = canvas.getBoundingClientRect();
-        const mx = e.clientX - canvasRect.left;
-        const my = e.clientY - canvasRect.top;
+        const { mx, my } = mouseIn(plot, e);
         const x = plot.posToVal(mx, "x");
         const y = plot.posToVal(my, "y");
         if (isDraggingCursorARef.current) setCursorA({ x, y });
@@ -615,15 +609,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
         // Hover: change cursor when near trigger line or cursor
         const plot = plotRef.current;
         const triggerY = getTriggerLineY();
-        let my = -9999, mx = -9999;
-        if (plot) {
-          const canvas = plot.ctx.canvas;
-          if (canvas) {
-            const canvasRect = canvas.getBoundingClientRect();
-            my = e.clientY - canvasRect.top;
-            mx = e.clientX - canvasRect.left;
-          }
-        }
+        const { mx, my } = plot ? mouseIn(plot, e) : { mx: -9999, my: -9999 };
         const nearTrigger = triggerY !== null && Math.abs(my - triggerY) <= 20;
         const nearCursor = mx !== -9999 && getCursorHit(mx, my) !== null;
         if (nearTrigger) {
@@ -639,8 +625,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
       if (!plot) return;
       const dx = e.clientX - panStartX;
       const dy = e.clientY - panStartY;
-      const pw = plot.bbox.width;
-      const ph = plot.bbox.height;
+      const { width: pw, height: ph } = mouseIn(plot, e);
       if (!pw || !ph) return;
       const xShift = (dx / pw) * (panStartXMax - panStartXMin);
       const yShift = (dy / ph) * (panStartYMax - panStartYMin);
@@ -670,19 +655,10 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
       const xMax = plot.scales.x.max ?? 0;
       const yMin = plot.scales.y.min ?? 0;
       const yMax = plot.scales.y.max ?? 0;
-      // Use canvas-relative coords (same system as plot.bbox)
-      const canvas = plot.ctx.canvas;
-      if (!canvas) return;
-      const cRect = canvas.getBoundingClientRect();
-      const mx = e.clientX - cRect.left;
-      const my = e.clientY - cRect.top;
-      const pl = plot.bbox.left;
-      const pt = plot.bbox.top;
-      const pw = plot.bbox.width;
-      const ph = plot.bbox.height;
-      if (mx < pl || mx > pl + pw || my < pt || my > pt + ph) return;
-      const fx = (mx - pl) / pw;
-      const fy = (my - pt) / ph;
+      const { mx, my, width: pw, height: ph } = mouseIn(plot, e);
+      if (mx < 0 || mx > pw || my < 0 || my > ph) return;
+      const fx = mx / pw;
+      const fy = my / ph;
       let xRange = (xMax - xMin) * factor;
       let yRange = (yMax - yMin) * factor;
       // Guard against zooming in too far (min 10 µs x, min 1 mV y)
@@ -705,11 +681,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
       if (!cursorsEnabledRef.current) return;
       const plot = plotRef.current;
       if (!plot) return;
-      const canvas = plot.ctx.canvas;
-      if (!canvas) return;
-      const canvasRect = canvas.getBoundingClientRect();
-      const mx = e.clientX - canvasRect.left;
-      const my = e.clientY - canvasRect.top;
+      const { mx, my } = mouseIn(plot, e);
       const hit = getCursorHit(mx, my);
       if (hit === "a") {
         setCursorA(null);
@@ -728,9 +700,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
       if (!oplot || !main) return;
       const amode = acquireModeRef.current;
       if (amode === "running" || amode === "rolling" || amode === "single-armed" || amode === "averaging") return;
-      const rect = odiv?.getBoundingClientRect();
-      if (!rect) return;
-      const mx = e.clientX - rect.left;
+      const { mx } = mouseIn(oplot, e);
       const val = oplot.posToVal(mx, 'x');
       const xMin = main.scales.x.min ?? 0;
       const xMax = main.scales.x.max ?? 0;
