@@ -84,6 +84,8 @@ export enum DsoCommand {
   RisingEdgeTrigger = 1,
   FallingEdgeTrigger = 2,
   ResendData = 3,
+  /** Disarm a pending trigger. Pokit Pro, extended (17-byte) settings only. */
+  Stop = 8,
 }
 
 export enum DsoStatus {
@@ -334,6 +336,11 @@ export interface DsoMetadata {
   samplingWindowUs: number;
   numberOfSamples: number;
   samplingRate: number;
+  /**
+   * Pokit Pro extended metadata (22 bytes): sample index of the trigger point.
+   * Only meaningful when the capture was started with extended settings.
+   */
+  triggerSample?: number;
 }
 
 export interface LoggerMetadata {

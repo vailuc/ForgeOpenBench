@@ -2,11 +2,14 @@ import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { DsoService } from "./DsoService";
 import { getSharedTransport } from "./sharedTransport";
 import { MeterMode, DsoCommand } from "./types";
+import { planCapture } from "./dsoLimits";
 import { useDsoStream } from "./useDsoStream";
 import type { PluginBus } from "../types";
 
 /** DSO range byte for logic levels: 10 V on a Pokit Pro, 6 V on a Pokit Meter; both fit 3.3 V and 5 V logic. */
 const LOGIC_RANGE = 2;
+/** Logic sampling rate requested from the Pokit (samples per ms). */
+const LOGIC_SAMPLES_PER_MS = 100;
 
 interface LogicAnalyzerViewProps {
   bus?: PluginBus;
@@ -145,14 +148,18 @@ export function LogicAnalyzerView({ bus: _bus, isActive: _isActive }: LogicAnaly
   const lastDrawRef = useRef(0);
   const [liveWindowMs, setLiveWindowMs] = useState(500); // 1ms to 1000ms
 
-  const dsoSettings = useMemo(() => ({
-    command: DsoCommand.FreeRunning,
-    triggerLevel: 0,
-    mode: MeterMode.DcVoltage,
-    range: LOGIC_RANGE,
-    samplingWindowUs: liveWindowMs * 1000,
-    numberOfSamples: Math.max(1, Math.min(4096, Math.round(liveWindowMs * 100))),
-  }), [liveWindowMs]);
+  const dsoSettings = useMemo(() => {
+    // The Pokit takes at most 2048 samples per capture: longer windows sample slower.
+    const plan = planCapture(liveWindowMs * LOGIC_SAMPLES_PER_MS, liveWindowMs * 1000);
+    return {
+      command: DsoCommand.FreeRunning,
+      triggerLevel: 0,
+      mode: MeterMode.DcVoltage,
+      range: LOGIC_RANGE,
+      samplingWindowUs: plan.windowUs,
+      numberOfSamples: plan.samples,
+    };
+  }, [liveWindowMs]);
 
   const { running, ringBufRef, ringHeadRef, ringTotalRef, sampleRate: streamSampleRate } = useDsoStream({ enabled: isLive, settings: dsoSettings });
 
@@ -421,9 +428,8 @@ export function LogicAnalyzerView({ bus: _bus, isActive: _isActive }: LogicAnaly
 
     try {
       const dso = new DsoService(transport);
-      const numSamples = 4096;
       const windowMs = 20;
-      const windowUs = windowMs * 1000;
+      const { samples: numSamples, windowUs } = planCapture(windowMs * LOGIC_SAMPLES_PER_MS * 2, windowMs * 1000);
 
       const allSamples: number[] = [];
       let actualRate = 0;

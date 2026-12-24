@@ -11,10 +11,14 @@ interface WaveformProps {
   windowSize?: number;
   xMin?: number;
   xMax?: number;
+  /** Fixed Y-axis window [min, max]. null/undefined = auto-scale to the data. */
+  yRange?: [number, number] | null;
   onPlotReady?: (plot: uPlot) => void;
   onPlotDestroy?: () => void;
   _mode?: "roll" | "sweep";
   drawHistory?: (u: uPlot) => void;
+  /** uPlot plugins, read once when the plot is created. */
+  plugins?: uPlot.Plugin[];
 }
 
 export function Waveform({
@@ -22,16 +26,23 @@ export function Waveform({
   ys,
   xLabel = "Time",
   yLabel = "Value",
-  height = 320,
+  // Fixed plot height in px. When omitted, the plot fills its container's
+  // height (minus the legend) and follows window resizes.
+  height,
   windowSize,
   xMin,
   xMax,
+  yRange,
   onPlotReady,
   onPlotDestroy,
   drawHistory,
+  plugins,
 }: WaveformProps) {
   const ref = useRef<HTMLDivElement>(null);
   const plotRef = useRef<uPlot | null>(null);
+  // Read by the Y range function on every re-range (the roll/sweep loops
+  // re-set the X scale each frame, which re-ranges an auto Y axis).
+  const yRangeRef = useRef<[number, number] | null>(yRange ?? null);
   const zoomRef = useRef(1);
   const panRef = useRef(0);
   const isDraggingRef = useRef(false);
@@ -39,13 +50,29 @@ export function Waveform({
 
   useEffect(() => {
     if (!ref.current) return;
+    const el = ref.current;
+    const MIN_HEIGHT = 150;
+    const plotSize = () => {
+      const legend = plotRef.current?.root.querySelector(".u-legend") as HTMLElement | null;
+      const legendH = legend?.offsetHeight ?? 40;
+      return {
+        width: el.clientWidth,
+        height: height ?? Math.max(MIN_HEIGHT, el.clientHeight - legendH),
+      };
+    };
     const opts: uPlot.Options = {
-      width: ref.current.clientWidth,
-      height,
+      ...plotSize(),
       scales: {
         x: {
           time: false,
           ...(xMin !== undefined && xMax !== undefined ? { min: xMin, max: xMax } : {}),
+        },
+        y: {
+          range: (_u, dataMin, dataMax) => {
+            if (yRangeRef.current) return yRangeRef.current;
+            if (dataMin == null || dataMax == null) return [0, 1];
+            return uPlot.rangeNum(dataMin, dataMax, 0.1, true);
+          },
         },
       },
       axes: [
@@ -60,18 +87,21 @@ export function Waveform({
         drag: { setScale: false },
       },
       hooks: drawHistory ? { draw: [drawHistory] } : undefined,
+      plugins: plugins ?? [],
     };
-    const plot = new uPlot(opts, [xs, ys], ref.current);
+    const plot = new uPlot(opts, [xs, ys], el);
     plotRef.current = plot;
     onPlotReady?.(plot);
+    // Re-measure now that the real legend height is known.
+    plot.setSize(plotSize());
 
-    const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const { width } = entry.contentRect;
-        if (width > 0) plot.setSize({ width, height });
+    const ro = new ResizeObserver(() => {
+      const size = plotSize();
+      if (size.width > 0 && (size.width !== plot.width || size.height !== plot.height)) {
+        plot.setSize(size);
       }
     });
-    ro.observe(ref.current);
+    ro.observe(el);
     return () => {
       ro.disconnect();
       plot.destroy();
@@ -103,6 +133,18 @@ export function Waveform({
       plotRef.current.setData([xs.slice(start, end), ys.slice(start, end)]);
     }
   }, [xs, ys, windowSize, xMin, xMax]);
+
+  // Apply a Y-mode change immediately: re-setting X to its current window makes
+  // uPlot re-run the Y range function without touching the visible X span.
+  const yLo = yRange?.[0];
+  const yHi = yRange?.[1];
+  useEffect(() => {
+    yRangeRef.current = yLo !== undefined && yHi !== undefined ? [yLo, yHi] : null;
+    const plot = plotRef.current;
+    if (!plot) return;
+    const { min, max } = plot.scales.x;
+    if (min != null && max != null) plot.setScale("x", { min, max });
+  }, [yLo, yHi]);
 
   const hasFixedScale = xMin !== undefined && xMax !== undefined;
 
@@ -152,7 +194,7 @@ export function Waveform({
   return (
     <div
       ref={ref}
-      className="w-full"
+      className={height === undefined ? "w-full h-full overflow-hidden" : "w-full"}
       onWheel={onWheel}
       onMouseDown={onMouseDown}
       onMouseMove={onMouseMove}
