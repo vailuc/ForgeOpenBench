@@ -37,16 +37,25 @@ export function formatSDiv(s: number): string {
   return `${s.toFixed(s < 10 ? 1 : 0)}s/div`;
 }
 
-// Map V/div to hardware vpp (full-scale peak-to-peak voltage)
-// Hardware ranges: ±5V (vpp=10), ±2.5V (vpp=5), ±1V (vpp=2), ±500mV (vpp=1)
+// Hardware input ranges, smallest first: ±500mV (vpp=1), ±1V (vpp=2), ±2.5V (vpp=5), ±5V (vpp=10)
+const HW_RANGES_VPP = [1.0, 2.0, 5.0, 10.0];
+export const MAX_RANGE_VPP = 10.0;
+
+// Smallest hardware range that covers targetVpp, or the largest range if none does
+function hwRangeFor(targetVpp: number): number {
+  return HW_RANGES_VPP.find(r => r >= targetVpp * (1 - 1e-9)) ?? MAX_RANGE_VPP;
+}
+
+// Map V/div to full-scale peak-to-peak voltage (10 divisions vertically)
 export function vDivToVpp(vDiv: number): number {
-  const targetVpp = vDiv * 10; // 10 divisions vertically
-  // Pick smallest hardware range that covers target
-  const hwRanges = [10.0, 5.0, 2.0, 1.0];
-  for (const r of hwRanges) {
-    if (r >= targetVpp) return r;
-  }
-  return hwRanges[0];
+  return hwRangeFor(vDiv * 10);
+}
+
+// Hardware range for a channel drawn between yMin and yMax volts at the probe tip.
+// The ranges are centred on 0 V, so a trace moved off centre needs a larger one
+// or the visible part of the signal would clip.
+export function inputRangeVpp(yMin: number, yMax: number, probe: number): number {
+  return hwRangeFor(2 * Math.max(Math.abs(yMin), Math.abs(yMax)) / probe);
 }
 
 // Map s/div to window duration in ms (10 divisions horizontally)

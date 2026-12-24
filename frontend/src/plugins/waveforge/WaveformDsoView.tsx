@@ -12,7 +12,7 @@ import { MeasurementBar } from "./MeasurementBar";
 import { MeasurementsPanel } from "./MeasurementsPanel";
 import { CursorsPanel } from "./CursorsPanel";
 import type { Measurements, VerticalState, HorizontalState, TriggerState, MathState, MeasurementKey, TraceSnapshot, ScopePreset, Cursor } from "./scopeTypes";
-import { SAMPLE_RATES_DSO, VDIV_STEPS, SDIV_STEPS, formatSDiv, vDivToVpp, sDivToWindowMs } from "./scopeConstants";
+import { SAMPLE_RATES_DSO, VDIV_STEPS, SDIV_STEPS, MAX_RANGE_VPP, formatSDiv, vDivToVpp, inputRangeVpp, sDivToWindowMs } from "./scopeConstants";
 import { calcMeasurements, autoset } from "./waveformMath";
 import {
   makeDrawTriggerLine, makeDrawPhosphor, makeDrawReference,
@@ -223,6 +223,24 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
 
   // Derived values for backend
   const vpp = vDivToVpp(ch1Vertical.vDiv);
+  // Both channels are drawn on CH1's V/div, offset by the trigger source's position
+  const yOffset = trigger.source === "ch2"
+    ? ch2Vertical.position * ch2Vertical.vDiv
+    : ch1Vertical.position * ch1Vertical.vDiv;
+  const yMin = yOffset - ch1Vertical.vDiv * 5;
+  const yMax = yOffset + ch1Vertical.vDiv * 5;
+  // Use the widest range where V/div does not limit what is shown (FFT and XY scale
+  // themselves), while AutoSet measures, and for AC coupling: it is done in software, so the
+  // DC it hides still reaches the ADC. None of them should work on a clipped signal.
+  const [autoRanging, setAutoRanging] = useState(false);
+  const widestRange = autoRanging || viewMode !== "time";
+  const range1 = widestRange || ch1Vertical.coupling === "ac" ? MAX_RANGE_VPP : inputRangeVpp(yMin, yMax, ch1Vertical.probe);
+  const range2 = widestRange || ch2Vertical.coupling === "ac" ? MAX_RANGE_VPP : inputRangeVpp(yMin, yMax, ch2Vertical.probe);
+  const wantedRangeRef = useRef({ ch1: range1, ch2: range2 });
+  wantedRangeRef.current = { ch1: range1, ch2: range2 };
+  // Ranges the hardware was last configured with; samples are scaled by these
+  const activeRangeRef = useRef({ ch1: MAX_RANGE_VPP, ch2: MAX_RANGE_VPP });
+  const restartingRef = useRef(false);
   const windowMs = sDivToWindowMs(horizontal.sDiv);
 
   // Refs for async handlers
@@ -238,15 +256,17 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
   useEffect(() => {
     sampleRateRef.current = sampleRate;
     // If actively streaming, do a full stop/configure/start cycle so the backend
-    // actually applies the new sample rate to the hardware. We must unregister
+    // actually applies the new sample rate or input range to the hardware. We must unregister
     // the data handler and set intentionalStopRef before calling transport.stop()
     // to avoid RPC timeouts and auto-restart races.
     if (autoSettingRef.current) {
       console.log("[DSO] sample-rate change skipped: autoset in progress");
       return;
     }
-    if (dataOffRef.current) {
-      (async () => {
+    // A restart in progress picks up the latest settings itself (see below).
+    if (dataOffRef.current && !restartingRef.current) {
+      restartingRef.current = true;
+      const restart = async () => {
         // --- soft stop (same pattern as handleStop) ---
         intentionalStopRef.current = true;
         runningRef.current = false;
@@ -261,31 +281,43 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
         plotThrottleRef.current = 0;
         try { await transport.stop(); } catch { }
 
-        // --- restart with new rate (same pattern as handleRun start) ---
+        // --- restart with new settings (same pattern as handleRun start) ---
+        const rate = sampleRateRef.current;
+        const range = wantedRangeRef.current;
         try {
           await transport.configure({
             mode: "dso",
-            sample_rate_hz: sampleRate,
+            sample_rate_hz: rate,
             sample_width: 8,
-            voltage_range: vpp,
+            voltage_range: range.ch1,
+            voltage_range_ch2: range.ch2,
           });
+          // Stop was pressed while restarting
+          if (acquireModeRef.current === "stopped") return;
+          activeRangeRef.current = range;
           dataOffRef.current = transport.onData(pushData);
           await transport.start();
           runningRef.current = true;
           intentionalStopRef.current = false;
         } catch (e) {
           runningRef.current = false;
+          setAcquireMode("stopped");
           if (e instanceof Error && e.message.includes("Not connected")) {
             intentionalStopRef.current = true;
           }
           const msg = e instanceof Error ? e.message : String(e);
-          notifyError(`Sample rate change failed: ${msg}`);
-          console.warn("[DSO] sample-rate restart failed", e);
+          notifyError(`Applying scope settings failed: ${msg}`);
+          console.warn("[DSO] restart failed", e);
+          return;
         }
-      })();
+        // The settings changed again while restarting: apply the latest ones
+        const wanted = wantedRangeRef.current;
+        if (sampleRateRef.current !== rate || wanted.ch1 !== range.ch1 || wanted.ch2 !== range.ch2) await restart();
+      };
+      void restart().finally(() => { restartingRef.current = false; });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sampleRate]);
+  }, [sampleRate, range1, range2]);
   // Clear phosphor history when trigger mode changes — old ghosts don't match new mode behavior
   useEffect(() => {
     phosphorTraces.current = [];
@@ -731,12 +763,13 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
   const dataAgeT0 = useRef(0);
   const pushData = useCallback((chunk: UsbDataChunk) => {
     const bytes = chunk.data ?? Uint8Array.from(atob(chunk.b64), c => c.charCodeAt(0));
-    const gain = vpp / 256;
+    const gain1 = activeRangeRef.current.ch1 / 256;
+    const gain2 = activeRangeRef.current.ch2 / 256;
     const chunkT0 = performance.now();
 
     for (let i = 0; i + 1 < bytes.length; i += 2) {
-      let v1 = (bytes[i]   - 128) * gain * ch1VerticalRef.current.probe;
-      let v2 = (bytes[i+1] - 128) * gain * ch2VerticalRef.current.probe;
+      let v1 = (bytes[i]   - 128) * gain1 * ch1VerticalRef.current.probe;
+      let v2 = (bytes[i+1] - 128) * gain2 * ch2VerticalRef.current.probe;
 
       if (ch1VerticalRef.current.invert) v1 = -v1;
       if (ch2VerticalRef.current.invert) v2 = -v2;
@@ -871,13 +904,16 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
     smartStateRef.current = "auto";
     smartTriggerCountRef.current = 0;
     smartMissCountRef.current = 0;
+    const range = wantedRangeRef.current;
     try {
       await transport.configure({
         mode: "dso",
         sample_rate_hz: sampleRateRef.current,
         sample_width: 8,
-        voltage_range: vpp,
+        voltage_range: range.ch1,
+        voltage_range_ch2: range.ch2,
       });
+      activeRangeRef.current = range;
       dataOffRef.current?.();
       dataOffRef.current = transport.onData(pushData);
       await transport.start();
@@ -894,7 +930,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
       notifyError(`Start failed: ${msg}`);
       console.warn("[DSO] start error", e);
     }
-  }, [connected, transport, pushData, vpp]);
+  }, [connected, transport, pushData]);
 
   const stop = useCallback(async (intentional = false) => {
     intentionalStopRef.current = intentional;
@@ -917,7 +953,8 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const unsubscribe = transport.onStopped(() => {
-      if (!runningRef.current) return;
+      // A restart stops the capture itself and starts it again
+      if (!runningRef.current || restartingRef.current) return;
       runningRef.current = false;
       setAcquireMode("stopped");
       ch1Buf.current = []; ch2Buf.current = []; mathBuf.current = [];
@@ -958,7 +995,49 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
     setAcquireMode("single-armed");
     void start();
   };
+  // Wait until the capture runs on the wanted ranges and one screen of samples is in (at most 3 s)
+  const waitForScreen = async (onRange: () => boolean) => {
+    const screenful = () => Math.min(Math.ceil(sDivToWindowMs(horizontalRef.current.sDiv) / 1000 * sampleRateRef.current), 200_000);
+    const deadline = performance.now() + 3000;
+    do {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    } while (!(onRange() && ch1Buf.current.length >= screenful()) && performance.now() < deadline);
+  };
+  // Switch the running capture to the widest range for AutoSet
+  const captureOnWidestRange = async () => {
+    const onWidest = () => activeRangeRef.current.ch1 === MAX_RANGE_VPP && activeRangeRef.current.ch2 === MAX_RANGE_VPP;
+    if (!runningRef.current || onWidest()) return;
+    setAutoRanging(true);
+    await waitForScreen(onWidest);
+  };
+  // The scope's DC offset differs between ranges. When AutoSet changes the range, center the
+  // signals and the trigger level again with samples from the new one.
+  const centerOnNewRange = async (measuredOn: { ch1: number; ch2: number }, found: NonNullable<ReturnType<typeof autoset>>) => {
+    const same = (a: typeof measuredOn, b: typeof measuredOn) => a.ch1 === b.ch1 && a.ch2 === b.ch2;
+    // Moving the trace can change the range once more
+    for (let pass = 0; pass < 3 && acquireModeRef.current !== "stopped"; pass++) {
+      await waitForScreen(() => !restartingRef.current && same(activeRangeRef.current, wantedRangeRef.current));
+      if (same(activeRangeRef.current, measuredOn) || ch1Buf.current.length === 0) return;
+      measuredOn = activeRangeRef.current;
+      const middle = (buf: number[]) => {
+        let min = buf[0], max = buf[0];
+        for (const v of buf) {
+          if (v < min) min = v;
+          if (v > max) max = v;
+        }
+        return (min + max) / 2;
+      };
+      const mid1 = middle(ch1Buf.current), mid2 = middle(ch2Buf.current);
+      const centered = (mid: number) => (prev: VerticalState) => ({ ...prev, position: Math.max(-5, Math.min(5, mid / prev.vDiv)) });
+      if (found.ch1HasSignal) setCh1Vertical(centered(mid1));
+      if (found.ch2HasSignal) setCh2Vertical(centered(mid2));
+      setTrigger(prev => ({ ...prev, level: found.source === "ch2" ? mid2 : mid1 }));
+    }
+  };
   const handleAutoSet = async () => {
+    await captureOnWidestRange();
+    const measuredOn = activeRangeRef.current;
+    setAutoRanging(false);
     const result = autoset(ch1Buf.current, ch2Buf.current, sampleRate, VDIV_STEPS, SDIV_STEPS);
     if (result) {
       autoSettingRef.current = true;
@@ -1024,6 +1103,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
       notifyAutoSetFailed();
     }
     autoSettingRef.current = false;
+    if (result) await centerOnNewRange(measuredOn, result);
   };
   const handleForceTrigger = () => {
     // One-shot: render current buffers immediately regardless of trigger state
