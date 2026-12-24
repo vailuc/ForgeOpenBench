@@ -21,6 +21,7 @@ import {
 import { renderNow } from "./renderEngine";
 import { handleAcquireMode, MAX_SCOPE_SAMPLES } from "./acquireModes";
 import { timeAxisValues, freqAxisValues, makeVoltAxisValues } from "./axisFormatters";
+import { DcTracker, triggerSamples } from "./coupling";
 import {
   notifyStarted, notifyStopped, notifySingle, notifyRolling, notifyAveraging,
   notifyConnected, notifyDisconnected, notifyReferenceSaved, notifyReferenceCleared,
@@ -73,6 +74,8 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
   const mathBuf = useRef<number[]>([]);
   const filtRing1 = useRef<number[]>([]);
   const filtRing2 = useRef<number[]>([]);
+  const dc1 = useRef(new DcTracker());
+  const dc2 = useRef(new DcTracker());
   const intentionalStopRef = useRef(false);
   const autoSettingRef = useRef(false);
   const startRef = useRef<() => Promise<void>>(async () => {});
@@ -760,11 +763,20 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
   const renderRateT0 = useRef(0);
   const totalBytes = useRef(0);
   const dataAgeT0 = useRef(0);
+  // The trigger source as the trigger sees it, and the DC level still in its samples
+  const triggerDc = () => {
+    const onCh2 = triggerRef.current.source === "ch2";
+    // AC coupling has already removed it
+    return (onCh2 ? ch2VerticalRef : ch1VerticalRef).current.coupling === "ac" ? 0 : (onCh2 ? dc2 : dc1).current.level ?? 0;
+  };
+  const triggerSource = (onCh2: boolean, rate: number) => triggerSamples((onCh2 ? ch2Buf : ch1Buf).current,
+    triggerRef.current.coupling, rate, triggerDc(), (onCh2 ? ch2VerticalRef : ch1VerticalRef).current.vDiv);
   const pushData = useCallback((chunk: UsbDataChunk) => {
     const bytes = chunk.data ?? Uint8Array.from(atob(chunk.b64), c => c.charCodeAt(0));
     const gain1 = activeRangeRef.current.ch1 / 256;
     const gain2 = activeRangeRef.current.ch2 / 256;
     const chunkT0 = performance.now();
+    const new1: number[] = [], new2: number[] = [];
 
     for (let i = 0; i + 1 < bytes.length; i += 2) {
       let v1 = (bytes[i]   - 128) * gain1 * ch1VerticalRef.current.probe;
@@ -783,11 +795,15 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
         v2 = filtRing2.current.length > 0 ? alpha * v2 + (1 - alpha) * filtRing2.current[filtRing2.current.length - 1] : v2;
       }
 
-      ch1Buf.current.push(v1);
-      ch2Buf.current.push(v2);
+      new1.push(v1);
+      new2.push(v2);
       filtRing1.current.push(v1);
       filtRing2.current.push(v2);
     }
+    dc1.current.process(new1, chunk.rate, ch1VerticalRef.current.coupling === "ac");
+    dc2.current.process(new2, chunk.rate, ch2VerticalRef.current.coupling === "ac");
+    for (const v of new1) ch1Buf.current.push(v);
+    for (const v of new2) ch2Buf.current.push(v);
 
     // Trim filter rings alongside buffers
     if (filtRing1.current.length > ch1Buf.current.length) {
@@ -841,12 +857,12 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
       viewMode: viewModeOf(mathRef.current),
       sampleRateRef, mathRef, phosphorEnabledRef,
       horizontalRef, triggerRef,
-      ch1VerticalRef, ch2VerticalRef, windowMs,
+      ch1VerticalRef, ch2VerticalRef, windowMs, triggerDc: triggerDc(),
       phosphorTracesRef: phosphorTraces, plotThrottleRef, forceTriggerRef,
       chunkTimesRef: chunkTimes, renderCountRef: renderCount,
       renderRateT0Ref: renderRateT0,
     };
-    const sourceBuf = triggerRef.current.source === "ch2" ? ch2Buf.current : ch1Buf.current;
+    const sourceBuf = triggerSource(triggerRef.current.source === "ch2", chunk.rate);
 
     handleAcquireMode({
       mode,
@@ -901,6 +917,8 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
     phosphorTraces.current = [];
     filtRing1.current = [];
     filtRing2.current = [];
+    dc1.current = new DcTracker();
+    dc2.current = new DcTracker();
     plotThrottleRef.current = 0;
     triggerArmedRef.current = true;
     lastTriggerAtRef.current = -Infinity;
@@ -1089,7 +1107,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
         const keepSDiv = periodMs > 0 && windowMs >= periodMs * 1.2;
         return { ...prev, sDiv: keepSDiv ? prev.sDiv : result.sDiv, rollMode: false };
       });
-      setTrigger(prev => ({ ...prev, level: result.triggerLevel, source: result.source }));
+      setTrigger(prev => ({ ...prev, level: result.triggerLevel, source: result.source, coupling: "dc" }));
       // Clear phosphor ghosts so they don't mismatch the new timebase
       phosphorTraces.current = [];
       // Autoset does not change the backend sample rate, so a full stop/start is
@@ -1113,7 +1131,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
     forceTriggerRef.current?.();
   };
   const handleSetTrigger50Percent = () => {
-    const buf = ch1Buf.current.length > 10 ? ch1Buf.current : ch2Buf.current;
+    const buf = triggerSource(ch1Buf.current.length <= 10, sampleRate);
     if (buf.length < 10) return;
     let min = buf[0], max = buf[0];
     for (const v of buf) {

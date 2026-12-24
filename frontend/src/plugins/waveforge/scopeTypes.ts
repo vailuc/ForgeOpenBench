@@ -17,7 +17,7 @@ export interface VerticalState {
   enabled: boolean;
   vDiv: number;        // volts per division, 1-2-5 sequence
   position: number;    // vertical offset in volts
-  coupling: "dc" | "ac" | "gnd";
+  coupling: "dc" | "ac";
   probe: 1 | 10 | 100;
   invert: boolean;
   bwLimit: boolean;    // digital 20MHz lowpass
