@@ -89,12 +89,11 @@ function ChannelControls({
             <select
               className="flex-1 bg-fob-bg border border-fob-border rounded px-1 py-0.5 text-[11px] text-fob-text"
               value={state.coupling}
-              onChange={(e) => onChange({ ...state, coupling: e.target.value as "dc" | "ac" | "gnd" })}
+              onChange={(e) => onChange({ ...state, coupling: e.target.value as "dc" | "ac" })}
               disabled={disabled}
             >
               <option value="dc">DC</option>
               <option value="ac">AC</option>
-              <option value="gnd">GND</option>
             </select>
           </div>
 

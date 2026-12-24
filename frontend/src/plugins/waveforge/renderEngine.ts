@@ -3,6 +3,7 @@ import type { TraceSnapshot, MathState, HorizontalState, TriggerState, VerticalS
 import { fftMagnitude } from "./fftEngine";
 import { findTriggerTime } from "./acquireModes";
 import { MAX_PHOSPHOR_TRACES } from "./canvasOverlays";
+import { triggerSamples } from "./coupling";
 
 export interface RenderCtx {
   plotRef: { current: uPlot | null };
@@ -16,6 +17,7 @@ export interface RenderCtx {
   ch1VerticalRef: { current: VerticalState };
   ch2VerticalRef: { current: VerticalState };
   windowMs: number;
+  triggerDc?: number; // DC level in the trigger source's samples, for AC trigger coupling
   // Mutable output refs
   phosphorTracesRef: { current: TraceSnapshot[] };
   plotThrottleRef: { current: number };
@@ -133,7 +135,11 @@ export function renderNow(
     }
   }
 
-  const tSrc = ctx.triggerRef.current.source === "ch2" ? r2 : r1;
+  const onCh2 = ctx.triggerRef.current.source === "ch2";
+  // Peak detect leaves fewer samples per second than were captured
+  const tRate = (ctx.sampleRateRef.current || 4_000_000) * (n > 0 ? rn / n : 1);
+  const tSrc = triggerSamples(onCh2 ? r2 : r1, ctx.triggerRef.current.coupling, tRate, ctx.triggerDc ?? 0,
+    (onCh2 ? ctx.ch2VerticalRef : ctx.ch1VerticalRef).current.vDiv);
   const sr = ctx.sampleRateRef.current || 4_000_000;
   const fullWindowSamples = Math.max(100, Math.ceil(ctx.windowMs / 1000 * sr));
   const rollMode = ctx.horizontalRef.current.rollMode;
