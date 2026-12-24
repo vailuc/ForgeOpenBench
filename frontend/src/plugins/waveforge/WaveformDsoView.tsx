@@ -953,10 +953,12 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
   // Toolbar handlers
   const handleRun = () => { notifyStarted(); void start(); };
   const handleStop = () => { notifyStopped(); void stop(true); };
-  const handleSingle = () => {
+  const handleSingle = async () => {
     notifySingle();
     setAcquireMode("single-armed");
-    void start();
+    await start();
+    // Starting a stopped capture sets "running", which never holds; arm it again unless it failed
+    if (acquireModeRef.current !== "stopped") setAcquireMode("single-armed");
   };
   const handleAutoSet = async () => {
     const result = autoset(ch1Buf.current, ch2Buf.current, sampleRate, VDIV_STEPS, SDIV_STEPS);
