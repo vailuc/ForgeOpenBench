@@ -981,10 +981,12 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
   // Toolbar handlers
   const handleRun = () => { notifyStarted(); void start(); };
   const handleStop = () => { notifyStopped(); void stop(true); };
-  const handleSingle = () => {
+  const handleSingle = async () => {
     notifySingle();
     setAcquireMode("single-armed");
-    void start();
+    await start();
+    // Starting a stopped capture sets "running", which never holds; arm it again unless it failed
+    if (acquireModeRef.current !== "stopped") setAcquireMode("single-armed");
   };
   // Wait until the capture runs on the wanted ranges and one screen of samples is in (at most 3 s)
   const waitForScreen = async (onRange: () => boolean) => {
