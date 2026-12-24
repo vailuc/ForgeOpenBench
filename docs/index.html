@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>·</title>
+<!--
+  hand-written, dependency-free, nothing hidden — read the source, measure us.
+  dated events are real project history; their arrangement is illustrative.
+  simulated readings carry no promises. no deadlines — only convergence.
+-->
+<style>
+  :root {
+    --bg: #04080a;
+    --panel: #070e12;
+    --pine: #2ecc8f;
+    --deep-pine: #0f5c3f;
+    --gold: #f5c04e;
+    --candle: #ffdf9e;
+    --berry: #e5484d;
+    --frostberry: #ff7a8a;
+    --ice: #7dd3fc;
+    --dimtext: #4d707c;
+    --line: #12262e;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html { background: var(--bg); }
+  body {
+    background: radial-gradient(ellipse 120% 90% at 50% -10%, #08141a 0%, var(--bg) 55%);
+    color: #c8dde4;
+    font-family: ui-monospace, 'Cascadia Code', 'JetBrains Mono', Menlo, Consolas, monospace;
+    min-height: 100vh;
+    display: flex; flex-direction: column; align-items: center;
+    padding: 22px 14px 30px;
+  }
+  main { width: min(1060px, 100%); }
+  section {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 16px 16px 12px;
+    margin-bottom: 16px;
+    position: relative;
+  }
+  section::before, section::after {
+    content: ''; position: absolute; width: 10px; height: 10px; pointer-events: none;
+  }
+  section::before { top: -1px; left: -1px; border-top: 1px solid var(--pine); border-left: 1px solid var(--pine); border-top-left-radius: 14px; opacity: .5; }
+  section::after { bottom: -1px; right: -1px; border-bottom: 1px solid var(--pine); border-right: 1px solid var(--pine); border-bottom-right-radius: 14px; opacity: .5; }
+  canvas { display: block; width: 100%; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+  .row2 section { margin-bottom: 0; }
+  .chips { display: flex; gap: 26px; justify-content: center; margin-top: 10px; flex-wrap: wrap; }
+  .chip { font-size: 11px; color: #9db8c2; display: flex; align-items: center; gap: 8px; }
+  .chip b { font-weight: 600; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+  .chip .c-develop { color: var(--gold); }
+  .chip .c-strengthen { color: var(--pine); }
+  .chip .c-indet { color: var(--dimtext); }
+  /* gates + the redacted rows */
+  .gates { display: grid; grid-template-columns: 1.2fr 1fr; gap: 18px; align-items: center; }
+  .gate-list { display: flex; flex-direction: column; gap: 9px; }
+  .gate { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: #9db8c2; }
+  .gate .sym { width: 16px; text-align: center; flex-shrink: 0; }
+  .g-done { color: var(--pine); }
+  .g-spin { color: var(--gold); }
+  .g-wait { color: var(--dimtext); }
+  .gate-note { font-size: 10.5px; color: var(--dimtext); margin-top: 7px; line-height: 1.6; }
+  /* redaction blocks — declassified-document grammar; the bars alternate, fragments flash */
+  .rx-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #6c8b96; margin-top: 2px; }
+  .rx-row .sym { width: 16px; text-align: center; color: #2c444e; flex-shrink: 0; }
+  .rxs { display: inline-block; color: #89a9b4; white-space: pre; min-width: 21ch; letter-spacing: .04em; }
+  .rxs .g-in { color: #4a7c68; }
+  .rxs .g-hot { color: var(--pine); text-shadow: 0 0 6px rgba(46,204,143,.55); }
+  .rx-tail { color: #557583; font-size: 11px; }
+  /* transport — bottom-docked, player grammar */
+  #transport { padding: 12px 16px 10px; margin-bottom: 12px; }
+  .t-row { display: flex; align-items: center; gap: 12px; }
+  button.tbtn {
+    background: #0c1b21; color: var(--ice); border: 1px solid #1e4252; border-radius: 6px;
+    font: inherit; font-size: 11.5px; padding: 4px 11px; cursor: pointer; letter-spacing: .06em;
+  }
+  button.tbtn:hover { border-color: var(--ice); }
+  input[type=range] {
+    flex: 1; -webkit-appearance: none; appearance: none; height: 3px; border-radius: 2px;
+    background: linear-gradient(90deg, var(--pine) var(--fill, 0%), #14303a var(--fill, 0%));
+    outline: none;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none; width: 13px; height: 13px; border-radius: 50%;
+    background: var(--candle); border: 1px solid var(--gold);
+    box-shadow: 0 0 10px 2px rgba(245,192,78,.45); cursor: pointer;
+  }
+  input[type=range]::-moz-range-thumb {
+    width: 13px; height: 13px; border-radius: 50%;
+    background: var(--candle); border: 1px solid var(--gold);
+    box-shadow: 0 0 10px 2px rgba(245,192,78,.45); cursor: pointer;
+  }
+  .t-meta { display: flex; justify-content: space-between; margin-top: 8px; font-size: 11px; color: var(--dimtext); }
+  #t-date { color: var(--candle); letter-spacing: .08em; }
+  #t-event { color: #7fa5b1; font-style: italic; min-height: 15px; text-align: right; flex: 1; margin-left: 18px; }
+  select.tsel {
+    background: #0c1b21; color: var(--ice); border: 1px solid #1e4252; border-radius: 6px;
+    font: inherit; font-size: 11px; padding: 3px 6px; cursor: pointer;
+  }
+  /* footer — one compact row */
+  footer {
+    text-align: center; font-size: 10px; color: #33505b;
+    display: flex; gap: 18px; justify-content: center; align-items: baseline; flex-wrap: wrap;
+  }
+  #phrase { color: #6f96a2; font-style: italic; font-size: 11.5px; transition: opacity 1.2s; letter-spacing: .04em; }
+  footer a { color: #3d6472; text-decoration: none; border-bottom: 1px dotted #3d6472; }
+  footer a:hover { color: var(--ice); border-color: var(--ice); }
+  @media (max-width: 760px) {
+    .row2 { grid-template-columns: 1fr; }
+    .gates { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <section id="waves-panel">
+    <canvas id="waves" width="1028" height="180"></canvas>
+    <div class="chips">
+      <span class="chip"><span class="dot" style="background:var(--gold);box-shadow:0 0 6px var(--gold)"></span>current conditions — <b class="c-develop">developing</b></span>
+      <span class="chip"><span class="dot" style="background:var(--pine);box-shadow:0 0 6px var(--pine)"></span>convergence trend — <b class="c-strengthen">strengthening</b></span>
+      <span class="chip"><span class="dot" style="background:#39565f"></span>arrival window — <b class="c-indet">indeterminate</b></span>
+    </div>
+  </section>
+
+  <div class="row2">
+    <section id="orrery-panel">
+      <canvas id="orrery" width="506" height="500"></canvas>
+    </section>
+    <section id="grove-panel">
+      <canvas id="grove" width="506" height="500"></canvas>
+    </section>
+  </div>
+
+  <section id="gates-panel">
+    <div class="gates">
+      <div class="gate-list">
+        <div class="gate g-done"><span class="sym">✓</span> horizon wide opens, verified</div>
+        <div class="gate g-done"><span class="sym">✓</span> cartographer — recording it all</div>
+        <div class="gate g-spin"><span class="sym">✶</span> integration — in motion</div>
+        <div class="gate g-wait"><span class="sym">○</span> more to come — would you like to know more?</div>
+        <div class="rx-row"><span class="sym">█</span><span class="rxs" data-rx="0"></span><span class="rx-tail">— redacted for your protection</span></div>
+        <div class="rx-row"><span class="sym">█</span><span class="rxs" data-rx="1"></span><span class="rx-tail">— may contain traces of hantek</span></div>
+        <div class="rx-row"><span class="sym">█</span><span class="rxs" data-rx="2"></span><span class="rx-tail">— mostly harmless</span></div>
+        <div class="gate-note">the release happens when several independently evolving
+        conditions are satisfied. no promised deadline — something happens when the
+        necessary conditions converge. but you don't have to take my word for it.</div>
+      </div>
+      <canvas id="gates-ring" width="380" height="220"></canvas>
+    </div>
+  </section>
+
+  <section id="transport">
+    <div class="t-row">
+      <button class="tbtn" id="t-play">❚❚ pause</button>
+      <button class="tbtn" id="t-reset">↺ seed</button>
+      <input type="range" id="t-slider" min="0" max="1000" value="0">
+      <select class="tsel" id="t-speed">
+        <option value="0.5">½×</option>
+        <option value="1" selected>1×</option>
+        <option value="4">4×</option>
+        <option value="16">16×</option>
+      </select>
+    </div>
+    <div class="t-meta">
+      <span id="t-date">—</span>
+      <span id="t-event"></span>
+    </div>
+  </section>
+
+  <footer>
+    <span id="phrase">the tide is turning.</span>
+    <a href="https://github.com/vailuc/ForgeOpenBench">the bench is warm</a>
+  </footer>
+</main>
+
+<script>
+'use strict';
+/* ============ palette ============ */
+const PAL = {
+  pine: '#2ecc8f', deepPine: '#0f5c3f', gold: '#f5c04e', candle: '#ffdf9e',
+  berry: '#e5484d', frostberry: '#ff7a8a', ice: '#7dd3fc', dim: '#16303a'
+};
+const hexA = (hex, a) => {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n>>16)&255},${(n>>8)&255},${n&255},${a})`;
+};
+
+/* ============ the record — dated events are real; names never leave the house ============ */
+const EVENTS = [
+  { d: '2026-06-09', kind: 'star', label: 'a day-one reader arrives' },
+  { d: '2026-06-14', kind: 'star', label: 'a sailor finds the shore' },
+  { d: '2026-06-20', kind: 'star', label: 'a quiet watcher settles in' },
+  { d: '2026-06-24', kind: 'milestone', label: 'the bench goes public' },
+  { d: '2026-06-25', kind: 'star', label: 'an early believer' },
+  { d: '2026-06-25', kind: 'star', label: 'a veteran from the west' },
+  { d: '2026-06-27', kind: 'star', label: 'another reader of tides' },
+  { d: '2026-07-01', kind: 'milestone', label: 'first swell — hundreds of clones in a fortnight' },
+  { d: '2026-07-23', kind: 'star', label: 'an instrument engineer' },
+  { d: '2026-09-30', kind: 'star', label: 'an art conservator, off-season' },
+  { d: '2026-10-14', kind: 'fork', label: 'a student takes the code home' },
+  { d: '2026-11-11', kind: 'milestone', label: 'a grapevine murmurs from a far field' },
+  { d: '2026-11-15', kind: 'milestone', label: 'the verse begins — standing by' },
+  { d: '2026-11-23', kind: 'star', label: 'a late-autumn reader' },
+  { d: '2026-11-25', kind: 'star', label: 'a maker from the mountains' },
+  { d: '2026-12-14', kind: 'star', label: 'a quiet watcher, days before the swell' },
+  { d: '2026-12-19', kind: 'fork', label: 'a veteran arrives, tools in hand' },
+  { d: '2026-12-23', kind: 'milestone', label: 'the swell visible on every gauge' },
+  { d: '2026-12-24', kind: 'fork', label: 'a rider publishes — the first wave taken' },
+];
+const T0 = new Date('2026-09-21T00:00:00Z').getTime();
+const T1 = Date.now(); // the window ends at NOW, always — the machine is forever caught up to the present
+const fracOf = d => (new Date(d + 'T00:00:00Z').getTime() - T0) / (T1 - T0);
+const evT = s => new Date(s + 'T00:00:00Z').getTime();
+EVENTS.forEach(e => e.t = evT(e.d));
+
+/* ============ time machine state ============ */
+let tCur = T0, playing = true, speed = 1, lastWall = performance.now();
+const SPAN = T1 - T0;
+const FULL_REPLAY_MS = 75000;
+const slider = document.getElementById('t-slider');
+const tDate = document.getElementById('t-date');
+const tEvent = document.getElementById('t-event');
+document.getElementById('t-play').onclick = e => { playing = !playing; e.target.textContent = playing ? '❚❚ pause' : '▶ play'; };
+document.getElementById('t-reset').onclick = () => { tCur = T0; };
+document.getElementById('t-speed').onchange = e => speed = parseFloat(e.target.value);
+slider.oninput = () => { tCur = T0 + (slider.value / 1000) * SPAN; };
+function tickTime(wall) {
+  const dt = Math.min(100, wall - lastWall); lastWall = wall;
+  if (playing) {
+    tCur += dt * speed * (SPAN / FULL_REPLAY_MS);
+    if (tCur >= T1) { tCur = T1; playing = false; document.getElementById('t-play').textContent = '▶ play'; }
+  }
+  slider.value = Math.round(((tCur - T0) / SPAN) * 1000);
+  slider.style.setProperty('--fill', (slider.value / 10) + '%');
+  const dtStr = new Date(tCur).toISOString().slice(0, 10);
+  tDate.textContent = dtStr;
+  const past = EVENTS.filter(e => e.t <= tCur);
+  tEvent.textContent = past.length ? '· ' + past[past.length - 1].label : '· a seed in the dark';
+}
+
+/* ============ cardiac rhythm — lub-dub, never a metronome ============ */
+function cardiac(wall) {
+  const P = 2400, ph = (wall % P) / P;
+  const g = (c, w) => Math.exp(-((ph - c) * (ph - c)) / (w * w));
+  return g(0.09, 0.05) + 0.55 * g(0.30, 0.065);
+}
+
+/* ============ bloom helper — pre-rendered sprites, not runtime gradients ============ */
+const SPRITES = {};
+function sprite(color) {
+  if (SPRITES[color]) return SPRITES[color];
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const x = c.getContext('2d');
+  const g = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+  g.addColorStop(0, hexA(color, 1));
+  g.addColorStop(0.35, hexA(color, 0.42));
+  g.addColorStop(1, hexA(color, 0));
+  x.fillStyle = g;
+  x.fillRect(0, 0, 128, 128);
+  SPRITES[color] = c;
+  return c;
+}
+function bloom(ctx, x, y, r, color, alpha) {
+  ctx.globalAlpha = Math.min(1, alpha);
+  ctx.drawImage(sprite(color), x - r, y - r, r * 2, r * 2);
+  ctx.globalAlpha = 1;
+}
+
+/* ============ WAVES — swell-field interference ============ */
+const wc = document.getElementById('waves'), wctx = wc.getContext('2d');
+const WAVE_COLS = [PAL.pine, PAL.gold, PAL.ice, PAL.frostberry, PAL.deepPine, PAL.candle];
+function drawWaves(wall) {
+  const W = wc.width, H = wc.height;
+  wctx.clearRect(0, 0, W, H);
+  const zx = W * 0.42;
+  const grd = wctx.createLinearGradient(zx, 0, W, 0);
+  grd.addColorStop(0, 'rgba(46,204,143,0)');
+  grd.addColorStop(1, 'rgba(46,204,143,0.055)');
+  wctx.fillStyle = grd; wctx.fillRect(zx, 0, W - zx, H);
+  wctx.strokeStyle = 'rgba(30,60,70,0.25)'; wctx.setLineDash([2, 6]);
+  for (let gy = 1; gy < 4; gy++) { wctx.beginPath(); wctx.moveTo(0, H * gy / 4); wctx.lineTo(W, H * gy / 4); wctx.stroke(); }
+  wctx.setLineDash([5, 7]); wctx.strokeStyle = 'rgba(200,220,230,0.28)';
+  wctx.beginPath(); wctx.moveTo(zx, 8); wctx.lineTo(zx, H - 8); wctx.stroke();
+  wctx.setLineDash([]);
+  const t = wall / 1000;
+  for (let k = 0; k < 6; k++) {
+    const col = WAVE_COLS[k];
+    const amp = H * (0.075 + 0.02 * k);
+    const fq = 0.013 + k * 0.0042;
+    const sp = t * (0.16 + k * 0.05) * (k % 2 ? 1 : -0.8);
+    const lift = H / 2 + Math.sin(t * 0.11 + k * 2.1) * H * 0.05;
+    wctx.beginPath();
+    for (let x = 0; x <= W; x += 2) {
+      const conv = Math.max(0, (x - zx) / (W - zx));
+      const phaseSync = conv * conv * 2.4;
+      const y = lift
+        + Math.sin(x * fq + sp + k * 1.7 - phaseSync) * amp * (0.55 + 0.45 * Math.sin(x * 0.003 + k))
+        + Math.sin(x * fq * 0.37 - sp * 0.6 + k) * amp * 0.4;
+      x === 0 ? wctx.moveTo(x, y) : wctx.lineTo(x, y);
+    }
+    wctx.strokeStyle = hexA(col, 0.16);
+    wctx.lineWidth = 4.2;
+    wctx.stroke();
+    wctx.strokeStyle = hexA(col, 0.55);
+    wctx.lineWidth = 1.3;
+    wctx.stroke();
+    wctx.lineWidth = 1;
+  }
+}
+
+/* ============ ORRERY — heart, planets, rim-cloud ============ */
+const oc = document.getElementById('orrery'), octx = oc.getContext('2d');
+const PLANETS = Array.from({ length: 12 }, (_, i) => ({
+  r: 62 + (i % 4) * 34 + (i * 7) % 13,
+  speed: (0.05 + ((i * 37) % 10) / 90) * (i % 2 ? 1 : -1),
+  ph: i * 1.83,
+  size: 2.2 + (i % 3) * 0.8,
+  col: [PAL.ice, PAL.pine, PAL.gold][i % 3]
+}));
+const rimDots = EVENTS.filter(e => e.kind === 'star' || e.kind === 'fork').map((e, i) => {
+  const ang = (i * 2.399963) % (Math.PI * 2);
+  return { ...e, ang, rr: 236 + ((i * 53) % 26), born: 0 };
+});
+function drawOrrery(wall) {
+  const W = oc.width, H = oc.height, cx = W / 2, cy = H / 2;
+  const os = Math.min(W, H) / 560; // scale factor for the smaller panel
+  octx.clearRect(0, 0, W, H);
+  const pulse = cardiac(wall);
+  const t = wall / 1000;
+  octx.strokeStyle = 'rgba(40,80,95,0.35)'; octx.setLineDash([1, 7]);
+  octx.beginPath(); octx.arc(cx, cy, 250 * os, 0, Math.PI * 2); octx.stroke();
+  octx.setLineDash([]);
+  octx.strokeStyle = 'rgba(30,60,72,0.16)';
+  [62, 96, 130, 164].forEach(r => { octx.beginPath(); octx.arc(cx, cy, r * os, 0, Math.PI * 2); octx.stroke(); });
+  for (const d of rimDots) {
+    if (d.t > tCur) continue;
+    if (!d.born) d.born = wall;
+    const age = Math.min(1, (wall - d.born) / 1600);
+    const x = cx + Math.cos(d.ang) * d.rr * os, y = cy + Math.sin(d.ang) * d.rr * os;
+    const isFork = d.kind === 'fork';
+    const col = isFork ? PAL.gold : PAL.ice;
+    const base = isFork ? 5.5 : 3.4;
+    const tw = 0.75 + 0.25 * Math.sin(t * 1.3 + d.ang * 5);
+    bloom(octx, x, y, base * 3.4 * age * tw, col, 0.5 * age);
+    octx.fillStyle = hexA(col, 0.9 * age);
+    octx.beginPath(); octx.arc(x, y, base * 0.42 * age, 0, Math.PI * 2); octx.fill();
+  }
+  for (const p of PLANETS) {
+    const a = p.ph + t * p.speed;
+    const x = cx + Math.cos(a) * p.r * os, y = cy + Math.sin(a) * p.r * os * 0.92;
+    bloom(octx, x, y, p.size * 3, p.col, 0.34);
+    octx.fillStyle = hexA(p.col, 0.85);
+    octx.beginPath(); octx.arc(x, y, p.size, 0, Math.PI * 2); octx.fill();
+  }
+  const hb = 1 + pulse * 0.55;
+  const blobs = [
+    { col: PAL.pine, r: 15, a: t * 0.31, d: 15 },
+    { col: PAL.gold, r: 12, a: t * 0.31 + 2.2, d: 19 },
+    { col: PAL.berry, r: 11, a: t * 0.31 + 4.3, d: 13 },
+  ];
+  octx.globalCompositeOperation = 'lighter';
+  for (const b of blobs) {
+    const x = cx + Math.cos(b.a) * b.d * os, y = cy + Math.sin(b.a) * b.d * os;
+    bloom(octx, x, y, b.r * 2.6 * hb * os, b.col, 0.5 + pulse * 0.4);
+  }
+  bloom(octx, cx, cy, 30 * hb * os, PAL.ice, 0.25 + pulse * 0.30);
+  octx.fillStyle = hexA('#eafff5', 0.5 + pulse * 0.5);
+  octx.beginPath(); octx.arc(cx, cy, 3.4 * hb, 0, Math.PI * 2); octx.fill();
+  octx.globalCompositeOperation = 'source-over';
+}
+
+/* ============ GROVE — one seed-tree; at sept 21 five of its branches become distinct trees ============ */
+const gc = document.getElementById('grove'), gctx = gc.getContext('2d');
+function mulberry(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let z = Math.imul(seed ^ seed >>> 15, 1 | seed); z = z + Math.imul(z ^ z >>> 7, 61 | z) ^ z; return ((z ^ z >>> 14) >>> 0) / 4294967296; }; }
+// window opens sept 21: the seed-tree is ALREADY STANDING (pre-born, negative fracs) —
+// no bare empty head; the five species erupt as the opening act
+const GROVE_BIRTH0 = fracOf('2026-08-22');   // before the window — pre-grown
+const SPLIT_FRAC = fracOf('2026-09-21');     // = 0 — the opening moment itself
+const BRANCHES = [];
+(function buildGrove() {
+  // shared recursion — each tree its own rng, its own temper
+  function grow(rnd, x, y, ang, len, depth, birth, spread0, pull, arr, species) {
+    if (depth <= 0 || len < 2.6) return;
+    const x2 = x + Math.cos(ang) * len, y2 = y + Math.sin(ang) * len;
+    arr.push({ x, y, x2, y2, depth, birth, wobble: rnd() * 6.28, orna: rnd(), species });
+    const n = rnd() < 0.72 ? 2 : 3;
+    for (let i = 0; i < n; i++) {
+      const spread = spread0 + rnd() * 0.34;
+      let na = ang + (i - (n - 1) / 2) * spread + (rnd() - 0.5) * 0.2;
+      na = na + (-Math.PI / 2 - na) * pull;
+      const childBirth = Math.min(1, birth + 0.035 + rnd() * 0.05);
+      grow(rnd, x2, y2, na, len * (0.64 + rnd() * 0.15), depth - 1, childBirth, spread0, pull, arr, species);
+    }
+  }
+
+  // the seed-tree — disciplined winter pine, species 0
+  const base = [];
+  grow(mulberry(20260822), 0, 0, -Math.PI / 2, 38, 9, GROVE_BIRTH0, 0.30, 0.20, base, 0);
+  for (const b of base) BRANCHES.push(b);
+
+  // at sept 21: five branches of the seed-tree become DISTINCT tree-starts.
+  // they grow as their own trees — own seed, own temper, own hue —
+  // and their branches merge and touch the host canopy without apology.
+  const candidates = base.filter(b => b.birth <= SPLIT_FRAC && b.depth >= 4 && b.depth <= 7);
+  const chooser = mulberry(921);
+  const picked = [];
+  const usedX = [];
+  while (picked.length < 5 && candidates.length) {
+    const c = candidates.splice(Math.floor(chooser() * candidates.length), 1)[0];
+    // spread the picks across the tree — no two starts adjacent
+    if (usedX.some(u => Math.abs(u - c.x2) < 18)) continue;
+    usedX.push(c.x2);
+    picked.push(c);
+  }
+  const tempers = [ // species 1..5 — five different ideas of what a tree is
+    { pull: 0.10, spread0: 0.52, len: 26, seed: 5111 },  // wild sideways reacher
+    { pull: 0.28, spread0: 0.34, len: 24, seed: 5222 },  // tall disciplined climber
+    { pull: 0.05, spread0: 0.44, len: 22, seed: 5333 },  // sprawler — touches everything
+    { pull: 0.18, spread0: 0.60, len: 21, seed: 5444 },  // wide-fanning optimist
+    { pull: 0.14, spread0: 0.40, len: 25, seed: 5555 },  // the bent one — leans into neighbors
+  ];
+  tempers.forEach((tp, i) => {
+    const host = picked[i];
+    if (!host) return;
+    const baseAng = Math.atan2(host.y2 - host.y, host.x2 - host.x);
+    const arr = [];
+    grow(mulberry(tp.seed), host.x2, host.y2, baseAng, tp.len, 7, SPLIT_FRAC + i * 0.004,
+         tp.spread0, tp.pull, arr, i + 1);
+    for (const b of arr) BRANCHES.push(b);
+  });
+})();
+// species hues — distinct trees, one canopy
+const SPECIES_COLS = [
+  null, // species 0 uses depth palette
+  { deep: PAL.frostberry, mid: PAL.berry, tip: PAL.candle },   // the red one
+  { deep: PAL.gold, mid: PAL.candle, tip: '#fff3d6' },         // the amber one
+  { deep: PAL.ice, mid: '#a8e6ff', tip: '#eaf7ff' },           // the ice one
+  { deep: PAL.pine, mid: '#5eead4', tip: '#c4fff2' },          // the green one
+  { deep: '#c084fc', mid: '#d8b4fe', tip: '#f3e8ff' },         // the violet stranger
+];
+function drawGrove(wall) {
+  const W = gc.width, H = gc.height;
+  gctx.clearRect(0, 0, W, H);
+  const ox = W / 2, oy = H - 14;
+  const gs = H / 460;
+  const frac = (tCur - T0) / SPAN;
+  const t = wall / 1000;
+  bloom(gctx, ox, oy + 6, 90 * gs, PAL.deepPine, 0.12);
+  let tips = 0;
+  for (const b of BRANCHES) {
+    if (b.birth > frac) continue;
+    const age = Math.min(1, (frac - b.birth) / 0.04);
+    if (age <= 0) continue;
+    const x2 = b.x + (b.x2 - b.x) * age, y2 = b.y + (b.y2 - b.y) * age;
+    let col;
+    if (b.species && SPECIES_COLS[b.species]) {
+      const sc = SPECIES_COLS[b.species];
+      col = b.depth > 4 ? sc.deep : (b.depth > 2 ? sc.mid : sc.tip);
+    } else {
+      col = b.depth > 5 ? PAL.gold : (b.depth > 2 ? PAL.pine : PAL.ice);
+    }
+    gctx.strokeStyle = hexA(col, 0.30 + 0.15 * (b.depth / 9));
+    gctx.lineWidth = Math.max(0.8, b.depth * 0.42);
+    gctx.beginPath();
+    gctx.moveTo(ox + b.x * 2.1 * gs, oy + b.y * 2.1 * gs);
+    gctx.lineTo(ox + x2 * 2.1 * gs, oy + y2 * 2.1 * gs);
+    gctx.stroke();
+    const isTip = !BRANCHES.some(o => o !== b && Math.hypot(o.x - b.x2, o.y - b.y2) < 0.01);
+    if (isTip && age >= 1) {
+      tips++;
+      const tw = 0.6 + 0.4 * Math.sin(t * 1.7 + b.wobble);
+      const oc2 = b.species && SPECIES_COLS[b.species]
+        ? SPECIES_COLS[b.species].tip
+        : (b.orna < 0.22 ? PAL.frostberry : (b.orna < 0.5 ? PAL.candle : PAL.ice));
+      const tx = ox + x2 * 2.1 * gs, ty = oy + y2 * 2.1 * gs;
+      if (b.wobble < Math.PI) bloom(gctx, tx, ty, 8 * tw, oc2, 0.6);   // half the tips carry halos
+      gctx.fillStyle = hexA(oc2, 0.85 * tw);
+      gctx.beginPath(); gctx.arc(tx, ty, 1.5, 0, Math.PI * 2); gctx.fill();
+    }
+  }
+  // the seed in the dark — before the grove's epoch
+  if (frac < GROVE_BIRTH0) {
+    const pu = cardiac(wall);
+    bloom(gctx, ox, oy - 4, 13 + pu * 7, PAL.gold, 0.45);
+    gctx.fillStyle = hexA(PAL.candle, 0.85);
+    gctx.beginPath(); gctx.arc(ox, oy - 4, 2, 0, Math.PI * 2); gctx.fill();
+  }
+}
+
+/* ============ GATES ring ============ */
+const rc = document.getElementById('gates-ring'), rctx = rc.getContext('2d');
+function drawRing(wall) {
+  const W = rc.width, H = rc.height, cx = W / 2, cy = H / 2 - 6;
+  rctx.clearRect(0, 0, W, H);
+  const t = wall / 1000;
+  for (let i = 0; i < 4; i++) {
+    rctx.strokeStyle = `rgba(40,80,95,${0.32 - i * 0.06})`;
+    rctx.setLineDash([2, 7]);
+    rctx.beginPath(); rctx.arc(cx, cy, 26 + i * 14, 0, Math.PI * 2); rctx.stroke();
+  }
+  rctx.setLineDash([]);
+  const sweep = Math.PI * 0.8 + Math.sin(t * 0.4) * 0.12;
+  const arcR = 26 + 3 * 14;
+  rctx.strokeStyle = hexA(PAL.ice, 0.18);
+  rctx.lineWidth = 6;
+  rctx.beginPath(); rctx.arc(cx, cy, arcR, -Math.PI / 2, -Math.PI / 2 + sweep); rctx.stroke();
+  rctx.strokeStyle = hexA(PAL.ice, 0.8);
+  rctx.lineWidth = 2.2;
+  rctx.beginPath(); rctx.arc(cx, cy, arcR, -Math.PI / 2, -Math.PI / 2 + sweep); rctx.stroke();
+  rctx.lineWidth = 1;
+  const pu = cardiac(wall);
+  bloom(rctx, cx, cy, 15 + pu * 6, PAL.ice, 0.4);
+  rctx.fillStyle = 'rgba(110,150,160,0.75)';
+  rctx.font = '9px ui-monospace, monospace'; rctx.textAlign = 'center';
+  rctx.fillText('A W A I T I N G   C O N V E R G E N C E', cx, H - 8);
+  rctx.textAlign = 'left';
+}
+
+/* ============ matrix redactions — bench contraband flashing through the noise ============ */
+const RX_WORDS = [
+  'pokit pro', 'hantek 6022bl', 'att 0x80', '2048 samples', 'the clamp holds',
+  'bulk transfers', 'the boot loop', 'trigger at 256', 'convict the waveforms',
+  'ble bridge', 'firmware lies quietly', '560 hz of hum', 'done-before-samples',
+  'rising edge', 'the finger test', 'memory architecture', '1024 of 1024',
+  'seventeen bytes', 'the noise floor is lava', 'falling edge cases',
+  'trigger happy', 'ground yourself first', 'no cloud, still yours', 'mad noise',
+  'zathras cannot say', 'the machine is not ready', 'the great machine waits',
+];
+const GLYPHS = '0123456789█▓▒░<>≡+·:×';
+const rndGlyph = () => GLYPHS[Math.floor(Math.random() * GLYPHS.length)];
+const rxRows = Array.from(document.querySelectorAll('.rxs')).map((el, i) => ({
+  el, phrase: '', resolveAt: [], t0: 0, state: 'gap', nextAt: performance.now() + 1500 + i * 2600
+}));
+function rxPick(row, wall) {
+  row.phrase = RX_WORDS[Math.floor(Math.random() * RX_WORDS.length)];
+  // per-character resolve times: mostly left-to-right, jittered — decoding feel
+  row.resolveAt = Array.from({ length: row.phrase.length }, (_, i) =>
+    wall + 350 + i * (30 + Math.random() * 55) + Math.random() * 180);
+  row.t0 = wall;
+  row.state = 'decoding';
+}
+function drawRedactions(wall) {
+  for (const row of rxRows) {
+    if (row.lastDraw && wall - row.lastDraw < 70) continue;
+    row.lastDraw = wall;
+    if (row.state === 'gap') {
+      if (wall >= row.nextAt) rxPick(row, wall);
+      else {
+        // idle noise — never quiet, never readable
+        const n = 6 + (row.el.dataset.n | 0);
+        row.el.textContent = Array.from({ length: 14 }, () => rndGlyph()).join('');
+        continue;
+      }
+    }
+    const elapsed = wall - row.t0;
+    const lastResolve = row.resolveAt[row.resolveAt.length - 1] - row.t0;
+    const holdEnd = lastResolve + 1900;
+    const decayEnd = holdEnd + 900;
+    let out = '';
+    for (let i = 0; i < row.phrase.length; i++) {
+      const rt = row.resolveAt[i] - row.t0;
+      if (elapsed < rt) out += rndGlyph();                       // still noise
+      else if (elapsed < holdEnd) out += row.phrase[i];          // decoded — readable
+      else if (elapsed < decayEnd) {
+        // decaying: characters fall back into noise at random
+        out += (Math.random() < (elapsed - holdEnd) / 900) ? rndGlyph() : row.phrase[i];
+      }
+    }
+    row.el.textContent = out;
+    if (elapsed >= decayEnd) {
+      row.state = 'gap';
+      row.nextAt = wall + 1200 + Math.random() * 5200;           // random re-decode interval
+    }
+  }
+}
+
+/* ============ footer phrases ============ */
+const PHRASES = [
+  'the tide is turning.', 'the bench is still warm.', 'no deadlines — only convergence.',
+  'the wave grows ever stronger.', 'some are rigging kites.', 'a seed in the dark.',
+];
+let phi = 0;
+const phraseEl = document.getElementById('phrase');
+setInterval(() => {
+  phraseEl.style.opacity = 0;
+  setTimeout(() => { phi = (phi + 1) % PHRASES.length; phraseEl.textContent = PHRASES[phi]; phraseEl.style.opacity = 1; }, 1200);
+}, 6000);
+
+/* ============ main loop ============ */
+let frameNo = 0;
+function frame(wall) {
+  frameNo++;
+  tickTime(wall);
+  drawWaves(wall);
+  drawOrrery(wall);
+  if ((frameNo & 1) === 0) drawGrove(wall);   // the garden grows at half framerate — the eye can't tell
+  drawRing(wall);
+  drawRedactions(wall);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
