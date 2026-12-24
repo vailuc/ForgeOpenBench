@@ -10,6 +10,13 @@ export interface DsoSettings {
   range: number;
   samplingWindowUs: number;
   numberOfSamples: number;
+  /**
+   * Pokit Pro only: where the trigger point lands in the capture (sample
+   * index, so samples before it are pre-trigger). When set, the extended
+   * 17-byte settings packet is sent (as used by PokitSuite); otherwise the
+   * original 13-byte packet.
+   */
+  triggerSample?: number;
 }
 
 export class DsoService {
@@ -24,14 +31,19 @@ export class DsoService {
   }
 
   static encodeSettings(s: DsoSettings): ArrayBuffer {
-    return new ByteWriter()
+    const w = new ByteWriter()
       .u8(s.command)
       .f32(s.triggerLevel)
       .u8(s.mode)
       .u8(s.range)
       .u32(s.samplingWindowUs)
-      .u16(s.numberOfSamples)
-      .toBuffer();
+      .u16(s.numberOfSamples);
+    if (s.triggerSample !== undefined) {
+      const trig = Math.max(0, Math.min(s.numberOfSamples, Math.round(s.triggerSample)));
+      // trigger sample, radio sync role (0 = independent), radio sync group
+      w.u16(trig).u8(0).u8(0);
+    }
+    return w.toBuffer();
   }
 
   static parseMetadata(view: DataView): DsoMetadata {
@@ -47,6 +59,9 @@ export class DsoService {
       samplingWindowUs: r.u32(),
       numberOfSamples: r.u16(),
       samplingRate: r.u32(),
+      // Pokit Pro extended record: bytes 17-18 trigger sample, 19 sync role,
+      // 20 sync group, 21 capture sequence.
+      ...(view.byteLength >= 19 ? { triggerSample: r.u16() } : {}),
     };
   }
 
@@ -69,6 +84,29 @@ export class DsoService {
     await this.setSettings(settings);
   }
 
+  /**
+   * Start a capture, using the extended settings (trigger position) when
+   * `settings.triggerSample` is set. If the device refuses the 17-byte packet
+   * but accepts the original 13-byte one, the capture runs without a trigger
+   * position and "legacy" is returned so the caller can stop asking.
+   * A rejection of the settings themselves (ATT 0x80, e.g. too many samples)
+   * or a failure of the retry is rethrown unchanged.
+   */
+  async startDsoWithTriggerPosition(settings: DsoSettings): Promise<"extended" | "legacy"> {
+    if (settings.triggerSample === undefined) {
+      await this.setSettings(settings);
+      return "legacy";
+    }
+    try {
+      await this.setSettings(settings);
+      return "extended";
+    } catch (err) {
+      if (isSettingsRejected(err)) throw err;
+      await this.setSettings({ ...settings, triggerSample: undefined });
+      return "legacy";
+    }
+  }
+
   async readMetadata(): Promise<DsoMetadata> {
     const view = await this.transport.readCharacteristic(this.serviceUuid, this.chars.metadata);
     return DsoService.parseMetadata(view);
@@ -88,6 +126,11 @@ export class DsoService {
 }
 
 const DEFAULT_STALE_MS = 500;
+
+/** ATT error 0x80: the Pokit rejected the settings values (not the packet format). */
+export function isSettingsRejected(err: unknown): boolean {
+  return /0x80\b/i.test(err instanceof Error ? err.message : String(err));
+}
 
 export class DsoCaptureBuffer {
   private raw: number[] = [];
