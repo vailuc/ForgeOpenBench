@@ -1,0 +1,16 @@
+{
+  "waveform": "step",
+  "note": "staircase up \u2014 the signature wave of this bench",
+  "siggen": "FNIRSI (menu order position per canon list)",
+  "waveforge": {
+    "instrument": "Hantek 6022BL",
+    "source_shot": "screenshot-2026-12-24_20-41-37-chromium.png",
+    "captured_utc": "2026-12-24T20:41:37Z"
+  },
+  "pocketforge": {
+    "instrument": "Pokit Pro (BLE bridge)",
+    "coupling": "AC",
+    "source_shot": "screenshot-2026-12-24_21-13-15-chromium.png",
+    "caveat": "AC-coupled capture \u2014 DC content stripped by design; see gallery README"
+  }
+}
