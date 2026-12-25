@@ -17,10 +17,12 @@ export default defineConfig({
       },
     },
   },
-  // @ts-expect-error vitest augments vite config — test key is valid at runtime
   test: {
     environment: 'jsdom',
     globals: true,
     include: ['src/**/*.{test,spec}.{ts,tsx}'],
+    // vitest 3+ enforces a 5s default; laDecoders autodetect units are
+    // legitimately compute-heavy (15-25s of pure analysis work)
+    testTimeout: 30000,
   },
 })
