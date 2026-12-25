@@ -190,6 +190,7 @@
   </footer>
 </main>
 
+<script src="sky_feed.js"></script>
 <script>
 'use strict';
 /* ============ palette ============ */
@@ -398,6 +399,84 @@ const BODIES = [
   { id: 'first-belt-rock', type: 'asteroid', d: '2026-12-25', r: 209, speed: 0.017, ph: 1.2, size: 1.25, col: '#94a3b8' },
 ];
 BODIES.forEach(b => b.t = evT(b.d));
+
+/* ============ the meteor layer — estate traffic streaking inward ============
+   fed by sky_feed.js (rig-side daily harvest — GitHub retains only 14 days,
+   the tally is the memory). honesty contract carried in the feed itself:
+   star/fork timestamps exact — deep streaks, they nearly reach the heart;
+   day-buckets are aggregates — shower streaks distribute within their day
+   by seeded rng: the COUNT is truth, positions are weather. names never
+   travel; the sky confesses shapes only. absence of the feed is honest
+   absence — no invented stillness, just an empty layer. */
+const METEORS = [];
+if (typeof SKY_FEED !== 'undefined' && SKY_FEED.repos) {
+  const REPO_HUE = {
+    'vailuc/ForgeOpenBench': PAL.candle,      // the heart's own bench — candlelight
+    'vailuc/fx2forge': PAL.gold,              // the instrument that left the bench
+    'vailuc/agent-riper-12': PAL.frostberry,  // method's own color
+    'vailuc/pokit-pro-web-gui': '#94a3b8',    // the old harbor — slate, elder, quiet
+  };
+  const strSeed = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h | 0; };
+  const DAYMS = 86400000;
+  for (const [repo, d] of Object.entries(SKY_FEED.repos)) {
+    const col = REPO_HUE[repo] || PAL.ice;
+    // exact arrivals — stars and forks streak deep: they truly landed
+    const exact = [];
+    (d.stars || []).forEach(ts => exact.push({ ts, fork: false }));
+    (d.forks || []).forEach(ts => exact.push({ ts, fork: true }));
+    for (const e of exact) {
+      const rng = mulberry(strSeed(repo + e.ts));
+      METEORS.push({
+        t0: new Date(e.ts).getTime(), dur: (1.5 + rng() * 1.5) * DAYMS,
+        ang: rng() * Math.PI * 2, rf: 0.12 + rng() * 0.18,
+        col, size: e.fork ? 2.2 : 1.7, bright: 1.0, deep: true,
+      });
+    }
+    // aggregate days — showers: magnitude truthful, positions seeded weather
+    for (const day of (d.days || [])) {
+      const mag = (day.uc || 0) * 3 + (day.uv || 0);
+      const n = Math.min(14, Math.round(mag / 4));
+      const dayT = new Date(day.d + 'T00:00:00Z').getTime();
+      for (let i = 0; i < n; i++) {
+        const rng = mulberry(strSeed(repo + day.d + ':' + i));
+        METEORS.push({
+          t0: dayT + rng() * DAYMS, dur: (1.2 + rng() * 1.6) * DAYMS,
+          ang: rng() * Math.PI * 2, rf: 0.35 + rng() * 0.4,
+          col, size: 0.9 + rng() * 0.7, bright: 0.55 + rng() * 0.3, deep: false,
+        });
+      }
+    }
+  }
+}
+function drawMeteors(cx, cy, os, wall) {
+  octx.save();
+  octx.globalCompositeOperation = 'lighter';
+  for (const m of METEORS) {
+    if (tCur < m.t0 || tCur > m.t0 + m.dur) continue;
+    const u = (tCur - m.t0) / m.dur;
+    const ease = u * u * (3 - 2 * u); // smoothstep — streaks accelerate inward
+    const RIM = 262;
+    const rNow = (RIM - ease * (RIM - m.rf * RIM)) * os;
+    const x = cx + Math.cos(m.ang) * rNow, y = cy + Math.sin(m.ang) * rNow * 0.92;
+    // the tail is where it was moments ago — replay-time, not wall-time
+    const uT = Math.max(0, u - 0.14);
+    const easeT = uT * uT * (3 - 2 * uT);
+    const rTail = (RIM - easeT * (RIM - m.rf * RIM)) * os;
+    const xt = cx + Math.cos(m.ang) * rTail, yt = cy + Math.sin(m.ang) * rTail * 0.92;
+    const fade = Math.min(1, u / 0.12) * Math.min(1, (1 - u) / 0.3);
+    const a = fade * m.bright;
+    if (a <= 0.02) continue;
+    const grad = octx.createLinearGradient(x, y, xt, yt);
+    grad.addColorStop(0, hexA(m.col, 0.85 * a));
+    grad.addColorStop(1, hexA(m.col, 0));
+    octx.strokeStyle = grad;
+    octx.lineWidth = m.size * os;
+    octx.lineCap = 'round';
+    octx.beginPath(); octx.moveTo(xt, yt); octx.lineTo(x, y); octx.stroke();
+    bloom(octx, x, y, m.size * 2.6 * os, m.col, 0.5 * a);
+  }
+  octx.restore();
+}
 function drawOrrery(wall) {
   const W = oc.width, H = oc.height, cx = W / 2, cy = H / 2;
   const os = Math.min(W, H) / 560; // scale factor for the smaller panel
@@ -458,6 +537,7 @@ function drawOrrery(wall) {
       octx.beginPath(); octx.arc(x, y, b.size * age, 0, Math.PI * 2); octx.fill();
     }
   }
+  drawMeteors(cx, cy, os, wall);
   const hb = 1 + pulse * 0.55;
   const blobs = [
     { col: PAL.pine, r: 15, a: t * 0.31, d: 15 },
