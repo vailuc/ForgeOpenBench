@@ -87,3 +87,16 @@ logic lane. The DSO lane lacks it entirely. Implications:
 3. Bonus observation: logic mode ghost-renders the analog waveform behind
    the digital trace — the pokit exposes analog+digital simultaneously on
    the same input, worth confirming in the protocol docs
+
+## Addendum 2026-12-25 — the curse is old and vendor-acknowledged
+
+The predecessor project (vailuc/pokit-pro-web-gui) documented the same defect
+class: "Beyond ~2800 samples, the device returns stale/repeated data" —
+citing the Pokit Pro 1.6.0 changelog entry "Fix: DSO sending invalid number
+of samples in case of BLE timeout". The vendor claimed a fix in the 1.x era,
+yet fw 2.0.4 still fabricates/replays (the 4096-curse science of 2026-12-24).
+Either the fix was partial (only the timeout-count case) or the defect
+regressed in 2.x. Implication for the validity layer: this is a long-lived
+firmware family behavior, not a unit-specific quirk — detection is the
+correct engineering posture across all pokit firmware versions, and the
+vendor's fix claim cannot be trusted as evidence of absence.
