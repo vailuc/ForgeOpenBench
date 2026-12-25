@@ -78,6 +78,13 @@ export enum BatteryStatus {
   Good = 1,
 }
 
+/** Charging state, sent by devices with a rechargeable battery (Pokit Pro). Undocumented; see dokit. */
+export enum ChargingStatus {
+  Discharging = 0,
+  Charging = 1,
+  Charged = 2,
+}
+
 /** DSO acquisition command. */
 export enum DsoCommand {
   FreeRunning = 0,
@@ -319,6 +326,7 @@ export interface DeviceStatus {
   status: DeviceStatusCode;
   batteryVoltage: number;
   batteryStatus?: BatteryStatus;
+  chargingStatus?: ChargingStatus;
 }
 
 export interface MeterReading {
@@ -379,7 +387,20 @@ export function formatSi(value: number, unit: string, sigFigs = 4): string {
   return `${trimmed} ${chosen.symbol}${unit}`.trim();
 }
 
-/** Rough Li-ion battery percentage (3.0–4.2 V). */
+/**
+ * Resting voltage of a single Li-ion/LiPo cell at 100 %, 90 %, … 0 % charge
+ * (mV). Meshtastic firmware's default table (src/Power.h); a straight line
+ * from 3.0 to 4.2 V over-reports badly in the middle of the range.
+ */
+const LIION_OCV_MV = [4190, 4050, 3990, 3890, 3800, 3720, 3630, 3530, 3420, 3300, 3100];
+
+/** Approximate Li-ion charge (0–100 %) from the cell voltage, interpolating the table. */
 export function batteryPercent(voltage: number): number {
-  return Math.max(0, Math.min(100, Math.round(((voltage - 3.0) / 1.2) * 100)));
+  const mv = voltage * 1000;
+  if (mv >= LIION_OCV_MV[0]) return 100;
+  for (let i = 1; i < LIION_OCV_MV.length; i++) {
+    const lo = LIION_OCV_MV[i], hi = LIION_OCV_MV[i - 1];
+    if (mv >= lo) return Math.round(100 - 10 * i + (10 * (mv - lo)) / (hi - lo));
+  }
+  return 0;
 }

@@ -8,6 +8,7 @@ import { ByteReader, formatMac } from "./codec";
 import { DeviceInformationUuids, StatusServiceUuids } from "./uuids";
 import {
   BatteryStatus,
+  ChargingStatus,
   DeviceStatusCode,
   type DeviceCharacteristics,
   type DeviceStatus,
@@ -73,7 +74,13 @@ export class StatusService {
     const batteryVoltage = r.f32();
     let batteryStatus: BatteryStatus | undefined;
     if (r.remaining >= 1) batteryStatus = r.u8() as BatteryStatus;
-    return { status, batteryVoltage, batteryStatus };
+    // Newer firmware adds two undocumented bytes (dokit): switch position, charging status.
+    let chargingStatus: ChargingStatus | undefined;
+    if (r.remaining >= 2) {
+      r.u8(); // switch position (already implied by `status`)
+      chargingStatus = r.u8() as ChargingStatus;
+    }
+    return { status, batteryVoltage, batteryStatus, chargingStatus };
   }
 
   /** Read current device status + battery. */

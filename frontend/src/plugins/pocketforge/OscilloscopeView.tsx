@@ -30,6 +30,8 @@ import { SampleRing, useRollPlayback } from "./useRollPlayback";
 import { useScopeMarkers } from "./useScopeMarkers";
 import { useScopeMeasurements } from "./useScopeMeasurements";
 import { Waveform } from "./Waveform";
+import { SCOPE_HINTS } from "./scopeHints";
+import { useRunHotkey } from "./useRunHotkey";
 import type { PluginBus } from "../types";
 import { toast } from "../../shared/hooks/useToastStore";
 
@@ -62,6 +64,7 @@ export function OscilloscopeView({ isActive = false }: { bus?: PluginBus; isActi
   // `useState(() => …)` creates it once and keeps the same object across renders.
   const [ring] = useState(() => new SampleRing(RING_CAPACITY));
   const capture = useDsoCapture({ isActive, settings, rangeTable, ring });
+  useRunHotkey({ enabled: isActive, running: capture.running, canRun: capture.connected, start: capture.start, stop: capture.stop });
   const { running, meta, values, captureTrigger } = capture;
 
   // What the next capture will request (sample count fitted to the Pokit's limits),
@@ -253,7 +256,7 @@ export function OscilloscopeView({ isActive = false }: { bus?: PluginBus; isActi
       )}
 
       <div className="flex items-center gap-2">
-        <button onClick={calibrate} disabled={!values.length} className="px-2 py-1 rounded bg-fob-surface border border-fob-border text-fob-text text-[10px] disabled:opacity-40">Calibrate</button>
+        <button onClick={calibrate} disabled={!values.length} title={SCOPE_HINTS.calibrate} className="px-2 py-1 rounded bg-fob-surface border border-fob-border text-fob-text text-[10px] disabled:opacity-40">Calibrate</button>
         {noise && (
           <span className="text-[10px] text-fob-text-dim">
             {formatSi(noise.mean, unit)} ± {formatSi(noise.stdDev, unit)} | {formatSi(noise.peakToPeak, unit)} pp

@@ -8,6 +8,7 @@ import { LoggerView } from "./LoggerView";
 import { LogicAnalyzerView } from "./LogicAnalyzerView";
 import { DeviceInfoView } from "./DeviceInfoView";
 import { POKIT_MODEL_NAMES, usePokitModel } from "./pokitModel";
+import { BatteryIndicator } from "./BatteryIndicator";
 import { getSharedTransport, setSharedTransport } from "./sharedTransport";
 import { BleTransport } from "./BleTransport";
 import { BridgeTransport } from "./BridgeTransport";
@@ -73,6 +74,7 @@ function ConnectionStatus() {
         {isConnected ? (deviceName || "Connected") : "Connecting…"}
       </span>
       {model && <span className="text-xs font-mono text-fob-text-dim" title="Detected Pokit model">{POKIT_MODEL_NAMES[model]}</span>}
+      <BatteryIndicator connected={isConnected} />
     </div>
   );
 }
