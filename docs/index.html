@@ -259,7 +259,7 @@ function tickTime(wall) {
     if (live) {
       tCur = Date.now();
       if (!liveSince) liveSince = wall;
-      if (wall - liveSince > 25000) { live = false; liveSince = 0; dir = -1; }  // dwell in the present, then dive back into the record
+      if (wall - liveSince > 15000) { live = false; liveSince = 0; dir = -1; }  // dwell in the present, then dive back into the record
     } else {
       tCur += dir * dt * speed * (SPAN / FULL_REPLAY_MS);
       if (dir > 0 && tCur >= T1) live = true;
@@ -269,7 +269,8 @@ function tickTime(wall) {
   slider.value = Math.min(1000, Math.round(((tCur - T0) / SPAN) * 1000));
   slider.style.setProperty('--fill', (slider.value / 10) + '%');
   const dtStr = new Date(tCur).toISOString().slice(0, 10);
-  tDate.textContent = live && playing ? dtStr + ' · live' : dtStr;
+  const tmStr = live && playing ? ' ' + new Date(tCur).toISOString().slice(11, 19) : '';
+  tDate.textContent = live && playing ? dtStr + tmStr + ' · live' : dtStr;
   const past = EVENTS.filter(e => e.t <= tCur);
   tEvent.textContent = past.length ? '· ' + past[past.length - 1].label : '· a seed in the dark';
 }
