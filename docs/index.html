@@ -236,26 +236,35 @@ const evT = s => new Date(s + 'T00:00:00Z').getTime();
 EVENTS.forEach(e => e.t = evT(e.d));
 
 /* ============ time machine state ============ */
-let tCur = T0, playing = true, speed = 1, lastWall = performance.now();
+let tCur = T0, playing = true, speed = 1, lastWall = performance.now(), live = false;
 const SPAN = T1 - T0;
 const FULL_REPLAY_MS = 75000;
 const slider = document.getElementById('t-slider');
 const tDate = document.getElementById('t-date');
 const tEvent = document.getElementById('t-event');
 document.getElementById('t-play').onclick = e => { playing = !playing; e.target.textContent = playing ? '❚❚ pause' : '▶ play'; };
-document.getElementById('t-reset').onclick = () => { tCur = T0; };
+document.getElementById('t-reset').onclick = () => { tCur = T0; live = false; };
 document.getElementById('t-speed').onchange = e => speed = parseFloat(e.target.value);
-slider.oninput = () => { tCur = T0 + (slider.value / 1000) * SPAN; };
+slider.oninput = () => { tCur = T0 + (slider.value / 1000) * SPAN; if (slider.value < 1000) live = false; };
 function tickTime(wall) {
   const dt = Math.min(100, wall - lastWall); lastWall = wall;
+  /* the season has no end — convergence is still awaited, so catching up
+     to the present must not strand the machine at a wall. when the replay
+     reaches now it becomes the present, unfolding in real time: the clock
+     rides, the transport holds at the edge of the known, and anything that
+     happens next arrives as it happens. scrubbing back re-enters the record. */
   if (playing) {
-    tCur += dt * speed * (SPAN / FULL_REPLAY_MS);
-    if (tCur >= T1) { tCur = T1; playing = false; document.getElementById('t-play').textContent = '▶ play'; }
+    if (live) {
+      tCur = Date.now();
+    } else {
+      tCur += dt * speed * (SPAN / FULL_REPLAY_MS);
+      if (tCur >= T1) live = true;
+    }
   }
-  slider.value = Math.round(((tCur - T0) / SPAN) * 1000);
+  slider.value = Math.min(1000, Math.round(((tCur - T0) / SPAN) * 1000));
   slider.style.setProperty('--fill', (slider.value / 10) + '%');
   const dtStr = new Date(tCur).toISOString().slice(0, 10);
-  tDate.textContent = dtStr;
+  tDate.textContent = live && playing ? dtStr + ' · live' : dtStr;
   const past = EVENTS.filter(e => e.t <= tCur);
   tEvent.textContent = past.length ? '· ' + past[past.length - 1].label : '· a seed in the dark';
 }
