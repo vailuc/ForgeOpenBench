@@ -7,6 +7,9 @@
 
 *🌊 The wave is growing ever stronger. The surfing season is almost upon us...*
 
+[![The sky above the bench — tide, grove, and meteor weather, live](docs/images/FOB-observatory-sky.png)](https://vailuc.github.io/ForgeOpenBench/)
+*[the observatory](https://vailuc.github.io/ForgeOpenBench/) — the sky above the bench: the tide, the grove, and the weather of attention, replayable since September*
+
 ---
 
 ## What Is This Thing?
