@@ -86,6 +86,17 @@
     background: linear-gradient(90deg, var(--pine) var(--fill, 0%), #14303a var(--fill, 0%));
     outline: none;
   }
+  .t-scanwrap { position: relative; flex: 1; display: flex; align-items: center; }
+  .t-scanwrap input[type=range] { width: 100%; }
+  /* the scanner — a cylon eye riding the transport. ping-pong without end,
+     happy to reverse at both ends. it is the reversible clock, the symmetry
+     the rings are about to break. those who can read directions will notice. */
+  .t-scan {
+    position: absolute; top: 50%; left: 0; width: 34px; height: 12px;
+    transform: translateY(-50%); pointer-events: none;
+    background: radial-gradient(ellipse at center, rgba(255,122,138,.72), rgba(255,122,138,.16) 55%, transparent 75%);
+    filter: blur(1px);
+  }
   input[type=range]::-webkit-slider-thumb {
     -webkit-appearance: none; appearance: none; width: 13px; height: 13px; border-radius: 50%;
     background: var(--candle); border: 1px solid var(--gold);
@@ -159,7 +170,7 @@
     <div class="t-row">
       <button class="tbtn" id="t-play">❚❚ pause</button>
       <button class="tbtn" id="t-reset">↺ seed</button>
-      <input type="range" id="t-slider" min="0" max="1000" value="0">
+      <div class="t-scanwrap"><input type="range" id="t-slider" min="0" max="1000" value="0"><div class="t-scan" id="t-scan"></div></div>
       <select class="tsel" id="t-speed">
         <option value="0.5">½×</option>
         <option value="1" selected>1×</option>
@@ -247,6 +258,19 @@ function tickTime(wall) {
   tDate.textContent = dtStr;
   const past = EVENTS.filter(e => e.t <= tCur);
   tEvent.textContent = past.length ? '· ' + past[past.length - 1].label : '· a seed in the dark';
+}
+
+/* ============ the scanner — cylon eye on the transport ============ */
+const scanEl = document.getElementById('t-scan');
+function scanTick(wall) {
+  const wrap = scanEl.parentElement;
+  const W = wrap.clientWidth - scanEl.clientWidth;
+  if (W <= 0) return;
+  const P = 3600;  // there-and-back period — quick enough to read as a patrol
+  const u = (wall % P) / P;
+  const tri = u < 0.5 ? u * 2 : 2 - u * 2;
+  const eased = 0.5 - 0.5 * Math.cos(Math.PI * tri);  // sinusoidal ease — decelerates into each reversal
+  scanEl.style.transform = `translate(${(eased * W).toFixed(1)}px, -50%)`;
 }
 
 /* ============ cardiac rhythm — lub-dub, never a metronome ============ */
@@ -588,20 +612,31 @@ function drawRing(wall) {
   const W = rc.width, H = rc.height, cx = W / 2, cy = H / 2 - 6;
   rctx.clearRect(0, 0, W, H);
   const t = wall / 1000;
+  /* the spin derives from raw wall-clock — monotonic by construction, since
+     performance.now() never decreases. scrub the transport backwards and
+     everything else in the observatory un-happens — but the rings never
+     retrograde. they only lose the members whose dates un-arrive. the one
+     irreversible thing in a reversible machine. the scanner on the transport
+     goes backwards happily; the rings never do. the contrast is the lesson. */
+  const spin = wall * (Math.PI * 2 / 150000);   // one revolution per 2.5 minutes, always forward
   for (let i = 0; i < 4; i++) {
+    const rr = 26 + i * 14;
     rctx.strokeStyle = `rgba(40,80,95,${0.32 - i * 0.06})`;
     rctx.setLineDash([2, 7]);
-    rctx.beginPath(); rctx.arc(cx, cy, 26 + i * 14, 0, Math.PI * 2); rctx.stroke();
+    rctx.lineDashOffset = -spin * rr;
+    rctx.beginPath(); rctx.arc(cx, cy, rr, 0, Math.PI * 2); rctx.stroke();
   }
   rctx.setLineDash([]);
+  rctx.lineDashOffset = 0;
   const sweep = Math.PI * 0.8 + Math.sin(t * 0.4) * 0.12;
   const arcR = 26 + 3 * 14;
+  const lead = spin - Math.PI / 2;   // the main line rides the spin — the flock gathers toward a moving mark
   rctx.strokeStyle = hexA(PAL.ice, 0.18);
   rctx.lineWidth = 6;
-  rctx.beginPath(); rctx.arc(cx, cy, arcR, -Math.PI / 2, -Math.PI / 2 + sweep); rctx.stroke();
+  rctx.beginPath(); rctx.arc(cx, cy, arcR, lead, lead + sweep); rctx.stroke();
   rctx.strokeStyle = hexA(PAL.ice, 0.8);
   rctx.lineWidth = 2.2;
-  rctx.beginPath(); rctx.arc(cx, cy, arcR, -Math.PI / 2, -Math.PI / 2 + sweep); rctx.stroke();
+  rctx.beginPath(); rctx.arc(cx, cy, arcR, lead, lead + sweep); rctx.stroke();
   rctx.lineWidth = 1;
   // the flock — arrivals gathering toward the main line as the season strengthens
   const frac2 = Math.max(0, Math.min(1, (tCur - T0) / SPAN));
@@ -613,7 +648,7 @@ function drawRing(wall) {
     const fage = Math.min(1, (wall - f.fborn) / 1400);
     let da = target - f.ang;
     da = Math.atan2(Math.sin(da), Math.cos(da));
-    const a = f.ang + da * conv;
+    const a = spin + f.ang + da * conv;
     const x = cx + Math.cos(a) * f.fr, y = cy + Math.sin(a) * f.fr;
     const isFork = f.kind === 'fork';
     const col = isFork ? PAL.gold : PAL.ice;
@@ -709,6 +744,7 @@ function frame(wall) {
   drawOrrery(wall);
   if ((frameNo & 1) === 0) drawGrove(wall);   // the garden grows at half framerate — the eye can't tell
   drawRing(wall);
+  scanTick(wall);
   drawRedactions(wall);
   requestAnimationFrame(frame);
 }
