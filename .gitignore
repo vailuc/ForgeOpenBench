@@ -58,3 +58,6 @@ Projects/*/waveforms/*.sr
 
 # Planning docs — local working notes
 .devin/plans/
+
+# PII scrub patterns — never commit, see scripts/check_pii.sh
+.pii-patterns.local

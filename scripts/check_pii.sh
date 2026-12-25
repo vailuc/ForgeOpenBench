@@ -1,6 +1,16 @@
 #!/bin/bash
-# Manual PII check — run before push if you bypassed the pre-commit hook
-PATTERNS="marcus|/home/marcus|/Users/marcus|5C:02:72:09:B0:7F|sparky"
+# Manual PII check — run before push if you bypassed the pre-commit hook.
+# Patterns live in .pii-patterns.local (gitignored, never committed) — a
+# scrub-list published is a scrub-list defeated: it documents exactly what
+# the operator considers sensitive. Create your local file as a single
+# grep-alternation line, e.g.:  name-or-handle|/home/username|AA:BB:CC:DD:EE:FF|device-nickname
+PF=".pii-patterns.local"
+if [ ! -f "$PF" ]; then
+    echo "ERROR: $PF missing — the check cannot run without local patterns."
+    echo "Create it (one grep-alternation line) and keep it out of git."
+    exit 2
+fi
+PATTERNS=$(cat "$PF")
 if grep -rni "$PATTERNS" \
     --include="*.py" --include="*.ts" --include="*.tsx" --include="*.sh" --include="*.md" \
     --include="*.json" --include="*.html" --include="*.css" \

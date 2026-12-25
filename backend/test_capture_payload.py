@@ -90,7 +90,7 @@ class CapturePayloadTest(unittest.IsolatedAsyncioTestCase):
             unit="V",
             mode="DC Voltage",
             range="10 V",
-            meta={"deviceName": "Sparky"},
+            meta={"deviceName": "bench-unit-1"},
         )
 
         record = await self.write_and_read(payload)
@@ -99,7 +99,7 @@ class CapturePayloadTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(record["unit"], "V")
         self.assertEqual(record["mode"], "DC Voltage")
         self.assertEqual(record["range"], "10 V")
-        self.assertEqual(record["meta"], {"deviceName": "Sparky"})
+        self.assertEqual(record["meta"], {"deviceName": "bench-unit-1"})
 
 
 if __name__ == "__main__":

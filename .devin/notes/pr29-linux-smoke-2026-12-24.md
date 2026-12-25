@@ -1,8 +1,8 @@
 # PR #29 Linux bench smoke — cross-platform replication + firmware arbiter
 
-[ghola:ThomasSwift] 2026-12-24 UTC (bench session 2026-12-23 ~22:35–22:46 EST)
+bench notes, 2026-12-24 UTC
 
-Hardware: bench Pokit Pro "Sparky" (5C:02:72:09:B0:7F), Linux/BlueZ via
+Hardware: bench Pokit Pro (fw 2.0.4 unit), Linux/BlueZ via
 pokit-bridge websocket. Harnesses: `_scratch/pr29-eval/smoke/smoke_pokit_pr29.py`,
 `triggered_live.py`; raw artifacts in `_scratch/pr29-eval/smoke/`.
 
@@ -10,7 +10,7 @@ pokit-bridge websocket. Harnesses: `_scratch/pr29-eval/smoke/smoke_pokit_pr29.py
 
 | fw | max samples accepted | evidence |
 |---|---|---|
-| 2.0.4 (Sparky) | 4096+ accepted, full delivery @409.6kHz/10ms window | this smoke, 7/7 |
+| 2.0.4 (bench unit) | 4096+ accepted, full delivery @409.6kHz/10ms window | this smoke, 7/7 |
 | 2.0.8 (Sebastian) | 2048 hard cap, ATT 0x80 rejection at 2049; ~1.4µs/sample above 1024 | his fw-2.0.8 measurements (PR #29 body, dsoLimits.ts) |
 
 Both true; truth is firmware-dependent. Pokit clamped the cap in a later
@@ -138,7 +138,7 @@ stop lying about it. Corruption signature: impossible amplitudes (1.669V on
 
 DEAD PATH banked: fw-adaptive cap relaxation — measured dead. No firmware
 exists where >2048 is safe. Sebastian's universal clamp = correct everywhere.
-HOUSE LAW banked: counting delivered samples is necessary but NOT sufficient —
+Durable lesson banked: counting delivered samples is necessary but NOT sufficient —
 yesterday's over-cap "validation" passed only because no signal was present
 to corrupt. Waveforms must be CONVICTED, not just counted.
 
