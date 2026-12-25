@@ -569,6 +569,11 @@ function drawGrove(wall) {
 
 /* ============ GATES ring ============ */
 const rc = document.getElementById('gates-ring'), rctx = rc.getContext('2d');
+/* convergence flock — the arrivals join the ring. scattered while the season
+   was young, gathering toward the main line as it strengthens. angles migrate,
+   radii hold — a spoke forming, never a spoke finished: the cap is the honesty,
+   the trend is strengthening, not complete. scrub the season and watch them flock. */
+const FLOCK = rimDots.map((d, i) => ({ ...d, fr: 26 + (i % 4) * 14 + ((i * 7) % 5) }));
 function drawRing(wall) {
   const W = rc.width, H = rc.height, cx = W / 2, cy = H / 2 - 6;
   rctx.clearRect(0, 0, W, H);
@@ -588,6 +593,25 @@ function drawRing(wall) {
   rctx.lineWidth = 2.2;
   rctx.beginPath(); rctx.arc(cx, cy, arcR, -Math.PI / 2, -Math.PI / 2 + sweep); rctx.stroke();
   rctx.lineWidth = 1;
+  // the flock — arrivals gathering toward the main line as the season strengthens
+  const frac2 = Math.max(0, Math.min(1, (tCur - T0) / SPAN));
+  const conv = Math.pow(frac2, 1.8) * 0.78;
+  const target = -Math.PI / 2;
+  for (const f of FLOCK) {
+    if (f.t > tCur) continue;
+    if (!f.fborn) f.fborn = wall;
+    const fage = Math.min(1, (wall - f.fborn) / 1400);
+    let da = target - f.ang;
+    da = Math.atan2(Math.sin(da), Math.cos(da));
+    const a = f.ang + da * conv;
+    const x = cx + Math.cos(a) * f.fr, y = cy + Math.sin(a) * f.fr;
+    const isFork = f.kind === 'fork';
+    const col = isFork ? PAL.gold : PAL.ice;
+    const sz = isFork ? 2.0 : 1.4;
+    bloom(rctx, x, y, sz * 2.6 * fage, col, 0.30 * fage);
+    rctx.fillStyle = hexA(col, 0.85 * fage);
+    rctx.beginPath(); rctx.arc(x, y, sz * fage, 0, Math.PI * 2); rctx.fill();
+  }
   const pu = cardiac(wall);
   bloom(rctx, cx, cy, 15 + pu * 6, PAL.ice, 0.4);
   rctx.fillStyle = 'rgba(110,150,160,0.75)';
