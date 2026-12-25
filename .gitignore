@@ -57,7 +57,19 @@ Projects/*/waveforms/*.sr
 .windsurf/
 
 # Planning docs — local working notes
-.devin/plans/
 
 # PII scrub patterns — never commit, see scripts/check_pii.sh
 .pii-patterns.local
+
+# .devin boundary (publication-hygiene canon, 2026-12-25):
+# .devin is PRIVATE BY DEFAULT — the exceptions below were reviewed for
+# public release. Adding a new exception requires outside-eyes review
+# first; the gravitational pull of everything in this directory is
+# house-flavored.
+.devin/*
+!.devin/notes/
+!.devin/discussion-draft.md
+.devin/notes/*
+!.devin/notes/pokit-stale-frame-detection.md
+!.devin/notes/pr29-linux-smoke-2026-12-24.md
+!.devin/notes/scope-follow-up.md
