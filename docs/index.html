@@ -236,29 +236,34 @@ const evT = s => new Date(s + 'T00:00:00Z').getTime();
 EVENTS.forEach(e => e.t = evT(e.d));
 
 /* ============ time machine state ============ */
-let tCur = T0, playing = true, speed = 1, lastWall = performance.now(), live = false;
+let tCur = T0, playing = true, speed = 1, lastWall = performance.now(), live = false, dir = 1, liveSince = 0;
 const SPAN = T1 - T0;
 const FULL_REPLAY_MS = 75000;
 const slider = document.getElementById('t-slider');
 const tDate = document.getElementById('t-date');
 const tEvent = document.getElementById('t-event');
 document.getElementById('t-play').onclick = e => { playing = !playing; e.target.textContent = playing ? '❚❚ pause' : '▶ play'; };
-document.getElementById('t-reset').onclick = () => { tCur = T0; live = false; };
+document.getElementById('t-reset').onclick = () => { tCur = T0; live = false; liveSince = 0; dir = 1; };
 document.getElementById('t-speed').onchange = e => speed = parseFloat(e.target.value);
 slider.oninput = () => { tCur = T0 + (slider.value / 1000) * SPAN; if (slider.value < 1000) live = false; };
 function tickTime(wall) {
   const dt = Math.min(100, wall - lastWall); lastWall = wall;
-  /* the season has no end — convergence is still awaited, so catching up
-     to the present must not strand the machine at a wall. when the replay
-     reaches now it becomes the present, unfolding in real time: the clock
-     rides, the transport holds at the edge of the known, and anything that
-     happens next arrives as it happens. scrubbing back re-enters the record. */
+  /* the replay ping-pongs: forward through the season, a dwell in the
+     live present, then backward through the record — everything un-happens,
+     the grove un-grows, the planets un-ignite, the dates un-arrive. everything
+     except the rings: their spin is wall-derived and never retrogrades. the
+     reversal exists to make that refusal visible — a continuous demonstration
+     for those who can read directions. the scanner patrols its ping-pong too:
+     two reversible clocks, one irreversible machine. */
   if (playing) {
     if (live) {
       tCur = Date.now();
+      if (!liveSince) liveSince = wall;
+      if (wall - liveSince > 25000) { live = false; liveSince = 0; dir = -1; }  // dwell in the present, then dive back into the record
     } else {
-      tCur += dt * speed * (SPAN / FULL_REPLAY_MS);
-      if (tCur >= T1) live = true;
+      tCur += dir * dt * speed * (SPAN / FULL_REPLAY_MS);
+      if (dir > 0 && tCur >= T1) live = true;
+      if (dir < 0 && tCur <= T0) { tCur = T0; dir = 1; }
     }
   }
   slider.value = Math.min(1000, Math.round(((tCur - T0) / SPAN) * 1000));
