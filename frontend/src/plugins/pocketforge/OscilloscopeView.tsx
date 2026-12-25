@@ -71,9 +71,12 @@ export function OscilloscopeView({ isActive = false }: { bus?: PluginBus; isActi
   const sampleRate = meta?.samplingRate ?? (plan.samples / (windowMs / 1000) || 1);
 
   const plotRef = useRef<uPlot | null>(null);
+  // Floating-input null control for the direct-draw playback: the presence
+  // effect below mutates it; the animation loop reads it once per frame.
+  const [nullCtl] = useState(() => ({ masked: false, mean: 0 }));
   const { drawPhosphor } = useRollPlayback({
     plotRef, ring, running, continuous, displayMode: settings.displayMode, windowMs, sampleRate,
-    samplesPerSweep: plan.samples, crawlDurationMs: settings.crawlDurationMs, values,
+    samplesPerSweep: plan.samples, crawlDurationMs: settings.crawlDurationMs, values, nullCtl,
   });
 
   // ---- Time axis: t = 0 on the trigger point of a triggered one-shot capture ----
@@ -142,8 +145,11 @@ export function OscilloscopeView({ isActive = false }: { bus?: PluginBus; isActi
   }, [displayValues, rangeLimit, sampleRate, noise]);
   const [nulling, setNulling] = useState(false);
   useEffect(() => {
-    setNulling(assessment !== null && presenceFilter.update(assessment.present));
-  }, [assessment, presenceFilter]);
+    const isNulling = assessment !== null && presenceFilter.update(assessment.present);
+    setNulling(isNulling);
+    nullCtl.masked = isNulling && autoNull;
+    nullCtl.mean = displayValues.length > 0 ? mean(displayValues) : 0;
+  }, [assessment, presenceFilter, autoNull, displayValues, nullCtl]);
   const flatValues = useMemo(() => {
     if (!nulling || !autoNull || displayValues.length === 0) return null;
     const m = mean(displayValues);
