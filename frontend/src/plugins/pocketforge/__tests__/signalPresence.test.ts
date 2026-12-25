@@ -64,6 +64,24 @@ describe("assessPresence — floating-input nulling", () => {
     expect(r.present).toBe(false);
   });
 
+  it("rejects the measured 12mV continuous-mode specimen even with range unknown — the flapping regression", () => {
+    // real capture 2026-12-24: continuous-mode floating noise spanned 12.0057mV,
+    // and the 12mV floor let it pass as a signal. The floor is now above it.
+    const r = assessPresence(noiseFrame(1024, 0.0120057), { frequencyHz: NaN });
+    expect(r.present).toBe(false);
+  });
+
+  it("rejects noise up to twice the calibrated floor when calibration exists", () => {
+    // user calibrated 13.21mVpp noise: gate becomes 26.42mV
+    const r = assessPresence(noiseFrame(1024, 0.020), { rangeMax: 2, calibratedNoisePp: 0.01321, frequencyHz: NaN });
+    expect(r.present).toBe(false);
+  });
+
+  it("still passes a real signal well above the calibrated gate", () => {
+    const r = assessPresence(sineFrame(1024, 0.5), { rangeMax: 2, calibratedNoisePp: 0.01321, frequencyHz: 1234 });
+    expect(r.present).toBe(true);
+  });
+
   it("unipolar DC-offset noise still counts as noise when span is small", () => {
     // floating input with offset: mean far from zero but tiny span
     const frame = noiseFrame(1024, 0.010).map((v) => v + 0.7);

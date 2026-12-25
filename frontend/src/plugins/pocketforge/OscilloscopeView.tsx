@@ -137,8 +137,9 @@ export function OscilloscopeView({ isActive = false }: { bus?: PluginBus; isActi
     return assessPresence(displayValues, {
       rangeMax: Number.isFinite(rangeLimit) ? rangeLimit : undefined,
       frequencyHz: analyzePulses(displayValues, sampleRate).frequency,
+      calibratedNoisePp: noise?.peakToPeak,
     });
-  }, [displayValues, rangeLimit, sampleRate]);
+  }, [displayValues, rangeLimit, sampleRate, noise]);
   const [nulling, setNulling] = useState(false);
   useEffect(() => {
     setNulling(assessment !== null && presenceFilter.update(assessment.present));

@@ -24,8 +24,17 @@ export interface PresenceAssessment {
 
 /** Span at or above 2% of range counts as a real signal. */
 const RANGE_FRACTION = 0.02;
-/** Absolute floor for the amplitude test — the pokit noise specimen measured 14mVpp. */
-const MIN_SPAN_FLOOR = 0.012;
+/**
+ * Backstop floor for the amplitude test, used only when the range is unknown
+ * AND no noise calibration exists. Deliberately above the measured pokit
+ * floating-noise specimens (12-14.4mVpp at the 2V range, 2026-12-24): the
+ * first version of this constant sat at 12mV — BELOW the noise it was meant
+ * to reject — and continuous-mode noise flapped across it, defeating the
+ * hysteresis streak before it could ever engage.
+ */
+const MIN_SPAN_FLOOR = 0.025;
+/** A calibrated noise floor counts double — noise twice its measured self is suspicious enough. */
+const CALIBRATED_MARGIN = 2;
 
 export function spanOf(samples: ArrayLike<number>): number {
   if (samples.length === 0) return 0;
@@ -48,11 +57,12 @@ export function spanOf(samples: ArrayLike<number>): number {
  */
 export function assessPresence(
   samples: ArrayLike<number>,
-  opts: { rangeMax?: number; frequencyHz?: number },
+  opts: { rangeMax?: number; frequencyHz?: number; calibratedNoisePp?: number },
 ): PresenceAssessment {
   if (samples.length === 0) return { present: false, reason: "empty", span: 0 };
   const span = spanOf(samples);
-  const threshold = Math.max((opts.rangeMax ?? 0) * RANGE_FRACTION, MIN_SPAN_FLOOR);
+  const calibrated = (opts.calibratedNoisePp ?? 0) * CALIBRATED_MARGIN;
+  const threshold = Math.max((opts.rangeMax ?? 0) * RANGE_FRACTION, calibrated, MIN_SPAN_FLOOR);
   if (span >= threshold) return { present: true, reason: "signal-amplitude", span };
   const f = opts.frequencyHz;
   if (typeof f === "number" && Number.isFinite(f) && f > 0) {
