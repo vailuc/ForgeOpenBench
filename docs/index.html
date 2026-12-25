@@ -381,6 +381,19 @@ const BODIES = [
   // being born in the season and waking up in it. closer to the heart than the
   // instruments — method is more fundamental than tools.
   { id: 'method-planet', type: 'planet', d: '2026-12-25', preborn: true, r: 148, speed: 0.019, ph: 2.6, size: 2.4, col: PAL.frostberry, moons: [] },
+  // the jester planet — a private laughter-house, born late spring beyond the window,
+  // asleep in the sky the whole season. the census found it orphaned christmas day:
+  // read, sealed, carried home — a wakening of significance, not yet the revival.
+  // preborn like method, awakened like method — but its moons are the FIRST moons
+  // ever hung in this sky: three founding renders, finished works, truth already
+  // in orbit. cold water flies ice, the hundred-thousand volts fly gold,
+  // the steakhouse flies berry. moon machinery empty no longer.
+  { id: 'jester-planet', type: 'planet', d: '2026-12-25', preborn: true, r: 167, speed: 0.023, ph: 5.3, size: 2.7, col: PAL.gold,
+    moons: [
+      { ph: 0.6, speed: 0.14, r: 8.5, size: 1.0, col: PAL.ice },
+      { ph: 2.8, speed: 0.10, r: 11.5, size: 0.9, col: PAL.candle },
+      { ph: 4.9, speed: 0.075, r: 14.5, size: 0.85, col: PAL.frostberry },
+    ] },
   // the belt — small fragments of bench tissue flying outward; first rock, christmas day
   { id: 'first-belt-rock', type: 'asteroid', d: '2026-12-25', r: 209, speed: 0.017, ph: 1.2, size: 1.25, col: '#94a3b8' },
 ];
@@ -527,12 +540,12 @@ const BRANCHES = [];
      the shoots grow in fast-forward — half-grown now, filling in over the real
      days ahead. time grows the wood; dated events will hang the fruit. */
   const GRAFT0 = fracOf('2026-12-25');
-  function growGraft(seed, x, y, ang, len, depth, spread0, pull, species, span) {
+  function growGraft(seed, x, y, ang, len, depth, spread0, pull, species, span, anchor = GRAFT0) {
     const arr = [];
     grow(mulberry(seed), x, y, ang, len, depth, 0.30, spread0, pull, arr, species);
     const natural = Math.max(...arr.map(b => b.birth)) - 0.30;
     for (const b of arr) {
-      b.birth = GRAFT0 + ((b.birth - 0.30) / natural) * span;
+      b.birth = anchor + ((b.birth - 0.30) / natural) * span;
       b.agew = 0.004;
       BRANCHES.push(b);
     }
@@ -549,6 +562,13 @@ const BRANCHES = [];
     ...s, depth: 6 - i, birth: GRAFT0 + i * 0.001, agew: 0.004, wobble: i * 2.1, orna: 0.9, species: 7
   }));
   growGraft(6662, 93, -53, -Math.PI / 2 - 0.45, 13, 4, 0.34, 0.22, 8, 0.012);
+  // the jester tree — the laughter-house in the grove. chef's ruling: already
+  // present on the timer, not tail-born — so it is planted at its true inception,
+  // late spring, grown by early summer, frozen since: the tree was always in
+  // this grove; we simply never walked to it before the census. own soil —
+  // private, but ours. negative-frac births: standing complete from the seed
+  // moment, a fact the replay now honestly confesses.
+  growGraft(7771, 54, 0, -Math.PI / 2 + 0.18, 16, 5, 0.42, 0.12, 9, 0.18, fracOf('2026-05-25'));
 })();
 // species hues — distinct trees, one canopy
 const SPECIES_COLS = [
@@ -561,6 +581,7 @@ const SPECIES_COLS = [
   { deep: '#6366f1', mid: '#818cf8', tip: '#e0e7ff' },         // the indigo cutting — own soil
   { deep: '#475569', mid: '#64748b', tip: '#94a3b8' },         // foreign bark — not ours, only honest
   { deep: '#38bdf8', mid: PAL.ice, tip: '#eaf7ff' },           // the ice scion — bench tissue abroad
+  { deep: PAL.berry, mid: PAL.gold, tip: PAL.candle },         // the jester tree — ember roots, laughing crown
 ];
 function drawGrove(wall) {
   const W = gc.width, H = gc.height;
