@@ -333,6 +333,18 @@ const rimDots = EVENTS.filter(e => e.kind === 'star' || e.kind === 'fork').map((
   const ang = (i * 2.399963) % (Math.PI * 2);
   return { ...e, ang, rr: 236 + ((i * 53) % 26), born: 0 };
 });
+/* REAL BODIES — the planets above are arrangement; these are record.
+   outward artifacts of the bench, each appearing only when the replay crosses
+   its inception — before that the sky honestly lacks it. sparse by doctrine:
+   few bodies, meaning-dense. moon machinery is built but empty — no moons
+   exist yet; truth populates it, never speculation. */
+const BODIES = [
+  // a small instrument leaves the bench and becomes its own center of gravity
+  { id: 'first-planet', type: 'planet', d: '2026-12-25', r: 183, speed: 0.027, ph: 4.1, size: 3.0, col: '#818cf8', moons: [] },
+  // the belt — small fragments of bench tissue flying outward; first rock, christmas day
+  { id: 'first-belt-rock', type: 'asteroid', d: '2026-12-25', r: 209, speed: 0.017, ph: 1.2, size: 1.25, col: '#94a3b8' },
+];
+BODIES.forEach(b => b.t = evT(b.d));
 function drawOrrery(wall) {
   const W = oc.width, H = oc.height, cx = W / 2, cy = H / 2;
   const os = Math.min(W, H) / 560; // scale factor for the smaller panel
@@ -363,6 +375,31 @@ function drawOrrery(wall) {
     bloom(octx, x, y, p.size * 3, p.col, 0.34);
     octx.fillStyle = hexA(p.col, 0.85);
     octx.beginPath(); octx.arc(x, y, p.size, 0, Math.PI * 2); octx.fill();
+  }
+  // real bodies — absent before their inception, then they bloom into the sky
+  for (const b of BODIES) {
+    if (b.t > tCur) continue;
+    if (!b.born) b.born = wall;
+    const age = Math.min(1, (wall - b.born) / 2200);
+    const a = b.ph + t * b.speed;
+    const x = cx + Math.cos(a) * b.r * os, y = cy + Math.sin(a) * b.r * os * 0.92;
+    if (b.type === 'planet') {
+      bloom(octx, x, y, b.size * 3.8 * age, b.col, 0.55 * age);
+      octx.fillStyle = hexA(b.col, 0.95 * age);
+      octx.beginPath(); octx.arc(x, y, b.size * age, 0, Math.PI * 2); octx.fill();
+      // moons — the machinery orbits whatever truth eventually hangs here
+      for (const m of b.moons) {
+        const ma = m.ph + t * m.speed;
+        const mx = x + Math.cos(ma) * m.r * os, my = y + Math.sin(ma) * m.r * os;
+        octx.fillStyle = hexA(m.col, 0.85 * age);
+        octx.beginPath(); octx.arc(mx, my, m.size * age, 0, Math.PI * 2); octx.fill();
+      }
+    } else {
+      // asteroid — bare rock, no bloom, a slow tumble in the light
+      const tw = 0.65 + 0.35 * Math.sin(t * 2.1 + b.ph * 7);
+      octx.fillStyle = hexA(b.col, 0.75 * age * tw);
+      octx.beginPath(); octx.arc(x, y, b.size * age, 0, Math.PI * 2); octx.fill();
+    }
   }
   const hb = 1 + pulse * 0.55;
   const blobs = [
@@ -440,6 +477,34 @@ const BRANCHES = [];
          tp.spread0, tp.pull, arr, i + 1);
     for (const b of arr) BRANCHES.push(b);
   });
+
+  /* grafts — outward artifacts planted in the grove.
+     inceptions sit at the window's tail, so the scion cadence is COMPRESSED:
+     the shoots grow in fast-forward — half-grown now, filling in over the real
+     days ahead. time grows the wood; dated events will hang the fruit. */
+  const GRAFT0 = fracOf('2026-12-25');
+  function growGraft(seed, x, y, ang, len, depth, spread0, pull, species, span) {
+    const arr = [];
+    grow(mulberry(seed), x, y, ang, len, depth, 0.30, spread0, pull, arr, species);
+    const natural = Math.max(...arr.map(b => b.birth)) - 0.30;
+    for (const b of arr) {
+      b.birth = GRAFT0 + ((b.birth - 0.30) / natural) * span;
+      b.agew = 0.004;
+      BRANCHES.push(b);
+    }
+  }
+  // a cutting in own soil — the first planet, planted apart from the host tree
+  growGraft(6661, -78, 0, -Math.PI / 2, 18, 5, 0.30, 0.30, 6, 0.012);
+  // bench tissue knitted onto foreign bark — the host tree is not ours to paint:
+  // a bare stub enters from beyond the frame; the scion is what we grew
+  const stub = [
+    { x: 122, y: -64, x2: 106, y2: -58 },
+    { x: 106, y: -58, x2: 93, y2: -53 },
+  ];
+  stub.forEach((s, i) => BRANCHES.push({
+    ...s, depth: 6 - i, birth: GRAFT0 + i * 0.001, agew: 0.004, wobble: i * 2.1, orna: 0.9, species: 7
+  }));
+  growGraft(6662, 93, -53, -Math.PI / 2 - 0.45, 13, 4, 0.34, 0.22, 8, 0.012);
 })();
 // species hues — distinct trees, one canopy
 const SPECIES_COLS = [
@@ -449,6 +514,9 @@ const SPECIES_COLS = [
   { deep: PAL.ice, mid: '#a8e6ff', tip: '#eaf7ff' },           // the ice one
   { deep: PAL.pine, mid: '#5eead4', tip: '#c4fff2' },          // the green one
   { deep: '#c084fc', mid: '#d8b4fe', tip: '#f3e8ff' },         // the violet stranger
+  { deep: '#6366f1', mid: '#818cf8', tip: '#e0e7ff' },         // the indigo cutting — own soil
+  { deep: '#475569', mid: '#64748b', tip: '#94a3b8' },         // foreign bark — not ours, only honest
+  { deep: '#38bdf8', mid: PAL.ice, tip: '#eaf7ff' },           // the ice scion — bench tissue abroad
 ];
 function drawGrove(wall) {
   const W = gc.width, H = gc.height;
@@ -461,7 +529,7 @@ function drawGrove(wall) {
   let tips = 0;
   for (const b of BRANCHES) {
     if (b.birth > frac) continue;
-    const age = Math.min(1, (frac - b.birth) / 0.04);
+    const age = Math.min(1, (frac - b.birth) / (b.agew || 0.04));
     if (age <= 0) continue;
     const x2 = b.x + (b.x2 - b.x) * age, y2 = b.y + (b.y2 - b.y) * age;
     let col;
