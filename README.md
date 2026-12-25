@@ -217,6 +217,7 @@ ForgeOpenBench/
 | `F11` | Toggle fullscreen |
 | `?` | Show / hide shortcuts overlay |
 | `H` / `R` | Hold / REL toggle (PocketForge Meter tab) |
+| `Space` | Run / Stop: start a capture or arm the trigger (PocketForge DSO tab) |
 
 ---
 

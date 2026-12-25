@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { DSO_SAMPLE_OPTIONS } from "./dsoLimits";
 import { DsoCommand, MeterMode } from "./types";
 import { CAPTURE_GAP_OPTIONS, TRIGGER_POS_MAX, type DsoViewSettings } from "./useDsoSettings";
+import { SCOPE_HINTS as H } from "./scopeHints";
 
 const MODES = [
   { value: MeterMode.DcVoltage, label: "DC Voltage" },
@@ -52,30 +53,30 @@ export function ScopeSettingsPanel({ settings: s, update, unit, rangeOptions, le
 }) {
   return (
     <div className="grid grid-cols-2 gap-2 text-[10px]">
-      <Field label="Mode">
+      <Field label="Mode" title={H.mode}>
         <select className={SELECT} value={s.mode} onChange={(e) => update({ mode: Number(e.target.value) as MeterMode })}>
           {MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
         </select>
       </Field>
-      <Field label="Range">
+      <Field label="Range" title={H.range}>
         <select className={SELECT} value={s.range} onChange={(e) => update({ range: Number(e.target.value) })}>
           {rangeOptions.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
         </select>
       </Field>
-      <Field label="Trigger">
+      <Field label="Trigger" title={H.trigger}>
         <select className={SELECT} value={s.command} onChange={(e) => update({ command: Number(e.target.value) as DsoCommand })}>
           <option value={DsoCommand.FreeRunning}>Free running</option>
           <option value={DsoCommand.RisingEdgeTrigger}>Rising edge</option>
           <option value={DsoCommand.FallingEdgeTrigger}>Falling edge</option>
         </select>
       </Field>
-      <Field label={`Trigger level (${unit})`} title="You can also drag the triangle on the plot's right edge.">
+      <Field label={`Trigger level (${unit})`} title={H.triggerLevel}>
         <input type="number" step={levelStep} value={s.triggerLevel} className={SELECT}
           onChange={(e) => update({ triggerLevel: Number(e.target.value) })} />
       </Field>
       <Field
         label={`Trigger position${triggerPositionNote ? ` (${triggerPositionNote})` : ""}`}
-        title="Where the trigger point sits in a triggered capture; the part before it is pre-trigger. You can also drag the T marker on the plot."
+        title={H.triggerPosition}
       >
         <div className="flex items-center gap-1.5">
           <input type="range" min={0} max={TRIGGER_POS_MAX} step={0.05} value={s.triggerPos}
@@ -84,14 +85,14 @@ export function ScopeSettingsPanel({ settings: s, update, unit, rangeOptions, le
           <span className="w-8 text-right font-mono text-fob-text">{Math.round(s.triggerPos * 100)}%</span>
         </div>
       </Field>
-      <Field label="Window">
+      <Field label="Window" title={H.window}>
         <select className={SELECT} value={s.windowMs} onChange={(e) => update({ windowMs: Number(e.target.value) })}>
           {WINDOWS.map((w) => <option key={w.value} value={w.value}>{w.label}</option>)}
         </select>
       </Field>
       <Field
         label={`Samples${samplesNote}`}
-        title="The Pokit Pro takes up to 2048 samples per capture and samples at up to 1 MHz, so short windows hold fewer samples."
+        title={H.samples}
       >
         <select className={SELECT} value={s.numSamples} disabled={s.continuous}
           onChange={(e) => update({ numSamples: Number(e.target.value) })}>
@@ -137,18 +138,19 @@ export function ScopeToolbar({ settings: s, update, yFixedLabel, running, connec
 }) {
   return (
     <div className="flex flex-wrap gap-2">
-      <button onClick={() => update({ continuous: !s.continuous })} className={toggleClass(s.continuous)}>
+      <button onClick={() => update({ continuous: !s.continuous })} className={toggleClass(s.continuous)}
+        title={s.continuous ? H.continuous : H.oneShot}>
         {s.continuous ? "Continuous" : "One-shot"}
       </button>
       {s.continuous ? (
-        <div className="flex items-center gap-1.5" title="Pause between captures in continuous mode. Lower = more updates per second; each capture still takes ~0.3 s or more over Bluetooth.">
+        <div className="flex items-center gap-1.5" title={H.gap}>
           <span className="text-[10px] text-fob-text-dim">Gap</span>
           <select className={`${SELECT} text-[10px]`} value={s.captureGapMs} onChange={(e) => update({ captureGapMs: Number(e.target.value) })}>
             {CAPTURE_GAP_OPTIONS.map((ms) => <option key={ms} value={ms}>{ms === 0 ? "0 ms (fastest)" : `${ms} ms`}</option>)}
           </select>
         </div>
       ) : (
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5" title={H.draw}>
           <span className="text-[10px] text-fob-text-dim">Draw</span>
           <input type="range" min={0} max={2000} step={100} value={s.crawlDurationMs}
             onChange={(e) => update({ crawlDurationMs: Number(e.target.value) })} className="w-20 accent-fob-orange" />
@@ -156,42 +158,39 @@ export function ScopeToolbar({ settings: s, update, yFixedLabel, running, connec
         </div>
       )}
       <div className="flex gap-0.5">
-        <button onClick={() => update({ displayMode: "roll" })} className={toggleClass(s.displayMode === "roll", "rounded-l")}>Roll</button>
-        <button onClick={() => update({ displayMode: "sweep" })} className={toggleClass(s.displayMode === "sweep", "rounded-r")}>Sweep</button>
+        <button onClick={() => update({ displayMode: "roll" })} title={H.roll} className={toggleClass(s.displayMode === "roll", "rounded-l")}>Roll</button>
+        <button onClick={() => update({ displayMode: "sweep" })} title={H.sweep} className={toggleClass(s.displayMode === "sweep", "rounded-r")}>Sweep</button>
       </div>
       {s.displayMode === "sweep" && (
         <div className="flex gap-0.5">
           {/* Shortcuts for the Trigger setting. */}
-          <button title="Free running (no trigger)" onClick={() => update({ command: DsoCommand.FreeRunning })}
+          <button title={H.free} onClick={() => update({ command: DsoCommand.FreeRunning })}
             className={toggleClass(!triggered, "rounded-l")}>Free</button>
-          <button title="Trigger on an edge (rising unless falling is selected)"
+          <button title={H.trig}
             onClick={() => { if (!triggered) update({ command: DsoCommand.RisingEdgeTrigger }); }}
             className={toggleClass(triggered, "rounded-r")}>Trig</button>
         </div>
       )}
-      <div className="flex gap-0.5" title="Y axis: Auto rescales to the signal; Fixed holds it at ± the selected range">
+      <div className="flex gap-0.5" title={H.yAxis}>
         <button onClick={() => update({ yAuto: true })} className={toggleClass(s.yAuto, "rounded-l")}>Y Auto</button>
         <button onClick={() => update({ yAuto: false })} className={toggleClass(!s.yAuto, "rounded-r")}>{yFixedLabel}</button>
       </div>
       <button onClick={onToggleCursors} disabled={!hasData} className={toggleClass(cursorsOn)}
-        title="Two time cursors (A, B): drag them on the plot. Measurements then cover A–B.">
+        title={H.cursors}>
         {cursorsOn ? "CURSORS ON" : "CURSORS"}
       </button>
-      <button onClick={noise.toggleRel} disabled={!hasData} className={toggleClass(noise.relActive)}>{noise.relActive ? "REL ON" : "REL"}</button>
-      <button onClick={noise.toggleGate} disabled={!noise.calibrated} className={toggleClass(noise.gateActive)}>{noise.gateActive ? "GATE ON" : "GATE"}</button>
-      <button onClick={noise.toggleSnr} disabled={!noise.calibrated} className={toggleClass(noise.snrActive)}>{noise.snrActive ? "SNR ON" : "SNR"}</button>
-      <button onClick={noise.toggleAutoNull} className={toggleClass(noise.autoNullActive)}
-        title="Flatten floating-input noise when no signal is present. The raw capture is never altered.">
-        {noise.autoNullActive ? "NULL ON" : "NULL"}
-      </button>
+      <button onClick={noise.toggleRel} disabled={!hasData} title={H.rel} className={toggleClass(noise.relActive)}>{noise.relActive ? "REL ON" : "REL"}</button>
+      <button onClick={noise.toggleGate} disabled={!noise.calibrated} title={H.gate} className={toggleClass(noise.gateActive)}>{noise.gateActive ? "GATE ON" : "GATE"}</button>
+      <button onClick={noise.toggleSnr} disabled={!noise.calibrated} title={H.snr} className={toggleClass(noise.snrActive)}>{noise.snrActive ? "SNR ON" : "SNR"}</button>
+      <button onClick={noise.toggleAutoNull} title={H.null} className={toggleClass(noise.autoNullActive)}>{noise.autoNullActive ? "NULL ON" : "NULL"}</button>
       {running ? (
-        <button onClick={onStop} className="px-3 py-1 rounded bg-fob-red text-fob-text text-[10px] font-bold">Stop</button>
+        <button onClick={onStop} title={H.stop} className="px-3 py-1 rounded bg-fob-red text-fob-text text-[10px] font-bold">Stop</button>
       ) : (
-        <button onClick={onRun} disabled={!connected} className="px-3 py-1 rounded bg-fob-green text-fob-accent-text text-[10px] font-bold disabled:opacity-40">Run</button>
+        <button onClick={onRun} disabled={!connected} title={H.run} className="px-3 py-1 rounded bg-fob-green text-fob-accent-text text-[10px] font-bold disabled:opacity-40">Run</button>
       )}
-      <button onClick={onSave} disabled={!hasData} className={PLAIN}>Save</button>
-      <button onClick={onCsv} disabled={!hasData} className={PLAIN}>CSV</button>
-      <button onClick={onJson} disabled={!hasData} className={PLAIN}>JSON</button>
+      <button onClick={onSave} disabled={!hasData} title={H.save} className={PLAIN}>Save</button>
+      <button onClick={onCsv} disabled={!hasData} title={H.csv} className={PLAIN}>CSV</button>
+      <button onClick={onJson} disabled={!hasData} title={H.json} className={PLAIN}>JSON</button>
     </div>
   );
 }
