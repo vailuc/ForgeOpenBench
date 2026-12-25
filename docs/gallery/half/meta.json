@@ -1,0 +1,16 @@
+{
+  "waveform": "half",
+  "note": "half-wave rectified \u2014 flat-bottomed humps",
+  "siggen": "FNIRSI (menu order position per canon list)",
+  "waveforge": {
+    "instrument": "Hantek 6022BL",
+    "source_shot": "screenshot-2026-12-24_20-41-24-chromium.png",
+    "captured_utc": "2026-12-24T20:41:24Z"
+  },
+  "pocketforge": {
+    "instrument": "Pokit Pro (BLE bridge)",
+    "coupling": "AC",
+    "source_shot": "screenshot-2026-12-24_21-12-24-chromium.png",
+    "caveat": "AC-coupled capture \u2014 DC content stripped by design; see gallery README"
+  }
+}

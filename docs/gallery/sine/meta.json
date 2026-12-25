@@ -1,0 +1,16 @@
+{
+  "waveform": "sine",
+  "note": "sine, unipolar positive \u2014 note hantek shows unipolar while pokit display centers on zero",
+  "siggen": "FNIRSI (menu order position per canon list)",
+  "waveforge": {
+    "instrument": "Hantek 6022BL",
+    "source_shot": "screenshot-2026-12-24_20-40-59-chromium.png",
+    "captured_utc": "2026-12-24T20:40:59Z"
+  },
+  "pocketforge": {
+    "instrument": "Pokit Pro (BLE bridge)",
+    "coupling": "AC",
+    "source_shot": "screenshot-2026-12-24_21-11-35-chromium.png",
+    "caveat": "AC-coupled capture \u2014 DC content stripped by design; see gallery README"
+  }
+}

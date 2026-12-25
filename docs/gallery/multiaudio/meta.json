@@ -1,0 +1,16 @@
+{
+  "waveform": "multiaudio",
+  "note": "multi-tone audio composite",
+  "siggen": "FNIRSI (menu order position per canon list)",
+  "waveforge": {
+    "instrument": "Hantek 6022BL",
+    "source_shot": "screenshot-2026-12-24_20-42-14-chromium.png",
+    "captured_utc": "2026-12-24T20:42:14Z"
+  },
+  "pocketforge": {
+    "instrument": "Pokit Pro (BLE bridge)",
+    "coupling": "AC",
+    "source_shot": "screenshot-2026-12-24_21-14-23-chromium.png",
+    "caveat": "AC-coupled capture \u2014 DC content stripped by design; see gallery README"
+  }
+}

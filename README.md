@@ -26,8 +26,8 @@ FOB is the *"now what."*
 
 | Plugin | What It Does | The Vibe |
 |---|---|---|
-| **PocketForge** | Connect a Pokit Pro or Pokit Meter over Bluetooth. Real-time multimeter, data logger, and a 1-channel oscilloscope (Pokit Pro) with adjustable trigger position, draggable trigger level and A/B cursors, pulse measurements (width, rise/fall, frequency, duty, Vpp, RMS), CRT-style phosphor persistence, and REL/GATE/SNR math. | Your pocket multimeter just became a bench scope. |
-| **WaveForge** | Hook up a Hantek 6022BL. **DSO mode:** 2-channel oscilloscope with live capture, Autoset, FFT with peak markers, XY mode, digital phosphor with intensity control, draggable A/B cursors, reference waveforms, math channel, measurements panel, named presets, CSV/PNG export. **LA mode:** 16-channel logic analyzer with live rolling capture, draggable cursors, pan/zoom, and protocol decoders for UART, I2C, SPI, CAN, 1-Wire, SWD, JTAG, and Modbus/RS-485 (all extracted to tested pure-function modules). **Time Machine:** persistent chunked history buffer (IndexedDB + RLE) lets you import multi-million-sample captures and scrub without loading them all into RAM. **Decode UX:** packet overlays rendered directly on the waveform, a synchronized bottom ticket strip, clickable packets that center the viewport, and lazy prev/next frame navigation across every decoder. Auto-detect identifies protocols and channels for you — even several protocols in one capture, scored and one-click applicable. CSV export and a synthetic test pattern included. | PulseView, but it does not make your CPU cry. |
+| **PocketForge** | Connect a Pokit Pro or Pokit Meter over Bluetooth. Real-time multimeter, data logger, and a 1-channel oscilloscope (Pokit Pro) with adjustable trigger position, draggable trigger level and A/B cursors, pulse measurements (width, rise/fall, frequency, duty, Vpp, RMS), CRT-style phosphor persistence, REL/GATE/SNR math, and a device-info surface that reads what the firmware actually is. | Your pocket multimeter just became a bench scope. |
+| **WaveForge** | Hook up a Hantek 6022BL. **DSO mode:** 2-channel oscilloscope with live capture, per-channel input ranges driven from the V/div control (hardware gain actually switches — samples are scaled by the range active at capture time), AC/DC coupling with HF/LF noise reject, trigger holdoff, trigger-aligned multi-frame averaging (no more waveform flattening), Autoset, FFT with peak markers and cursors that read out in hertz, sample-order XY mode, digital phosphor with intensity control, draggable A/B cursors that land where you click, reference waveforms, math channel, measurements panel, named presets, CSV/PNG export. **LA mode:** 16-channel logic analyzer with live rolling capture, draggable cursors, pan/zoom, and protocol decoders for UART, I2C, SPI, CAN, 1-Wire, SWD, JTAG, and Modbus/RS-485 (all extracted to tested pure-function modules). **Time Machine:** persistent chunked history buffer (IndexedDB + RLE) lets you import multi-million-sample captures and scrub without loading them all into RAM. **Decode UX:** packet overlays rendered directly on the waveform, a synchronized bottom ticket strip, clickable packets that center the viewport, and lazy prev/next frame navigation across every decoder. Auto-detect identifies protocols and channels for you — even several protocols in one capture, scored and one-click applicable. CSV export and a synthetic test pattern included. | PulseView, but it does not make your CPU cry. Also: the scope half now behaves like a scope. |
 | **LensForge** | Point any USB or IP camera at your board. Multi-pane live video with per-pane focus/exposure controls, SVG annotation layers (crosshair, grid, reticle), one-click snapshots, and video recording into your project folder. | Your USB camera is now a lab microscope with markup. |
 | **NoteForge** | Write markdown project notes with wiki-links (`[[Like This]]`), full-text search, canvas snapshot embeds, and auto-generated project READMEs. Think Obsidian, but it knows what hardware you just captured. | Engineering notebook that auto-links your captures. |
 | **Dashboard** | Project switcher, hardware health at a glance, template-based project creation, and one-click `.zip` export. | The home screen your bench deserves. |
@@ -42,9 +42,9 @@ FOB is the *"now what."*
 
 ### WaveForge DSO
 
-![WaveForge DSO — 4.8 Vpp staircase waveform](docs/images/FOB-Wave-Scope-rev2.png)
+![WaveForge DSO — live 1.23 kHz sine on a Hantek 6022BL, measurements and minimap strip](docs/images/FOB-Wave-Scope-rev3.png)
 
-![WaveForge DSO — rising exponential on CH1 with measurements](docs/images/FOB-Wave-Scope-rev2b.png)
+![WaveForge DSO — math channel, measurement matrix, cursors, holdoff and trigger coupling](docs/images/FOB-Wave-Scope-rev3b.png)
 
 ### WaveForge LA
 
@@ -228,7 +228,7 @@ npm test          # vitest unit tests
 npm run build     # production build — must exit 0 with zero TS errors
 ```
 
-The frontend build is clean. `tsc --noEmit` + `vite build` both pass. This is not a suggestion; it is enforced.
+The frontend build is clean. `tsc --noEmit` + `vite build` both pass. This is not a suggestion; it is enforced. The vitest suite is 310 tests and counting — measurement logic lives in tested pure functions, and hardware-facing behavior is verified against real instruments on the maintainer bench, not assumed.
 
 ---
 
