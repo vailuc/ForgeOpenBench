@@ -106,11 +106,14 @@ export interface NoiseTools {
   relActive: boolean;
   gateActive: boolean;
   snrActive: boolean;
+  /** AUTO-NULL flattens floating-input noise when no signal is present. On by default. */
+  autoNullActive: boolean;
   /** GATE and SNR need a noise calibration first. */
   calibrated: boolean;
   toggleRel: () => void;
   toggleGate: () => void;
   toggleSnr: () => void;
+  toggleAutoNull: () => void;
 }
 
 /** Run/Stop, display options, analysis toggles and export. */
@@ -177,6 +180,10 @@ export function ScopeToolbar({ settings: s, update, yFixedLabel, running, connec
       <button onClick={noise.toggleRel} disabled={!hasData} className={toggleClass(noise.relActive)}>{noise.relActive ? "REL ON" : "REL"}</button>
       <button onClick={noise.toggleGate} disabled={!noise.calibrated} className={toggleClass(noise.gateActive)}>{noise.gateActive ? "GATE ON" : "GATE"}</button>
       <button onClick={noise.toggleSnr} disabled={!noise.calibrated} className={toggleClass(noise.snrActive)}>{noise.snrActive ? "SNR ON" : "SNR"}</button>
+      <button onClick={noise.toggleAutoNull} className={toggleClass(noise.autoNullActive)}
+        title="Flatten floating-input noise when no signal is present. The raw capture is never altered.">
+        {noise.autoNullActive ? "NULL ON" : "NULL"}
+      </button>
       {running ? (
         <button onClick={onStop} className="px-3 py-1 rounded bg-fob-red text-fob-text text-[10px] font-bold">Stop</button>
       ) : (

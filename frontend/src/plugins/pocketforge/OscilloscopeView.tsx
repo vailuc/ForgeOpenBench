@@ -17,9 +17,10 @@
  *
  * Units: time on the plot is in milliseconds, values in volts or amps.
  */
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type uPlot from "uplot";
-import { refineTriggerIndex } from "./pulseMetrics";
+import { analyzePulses, refineTriggerIndex } from "./pulseMetrics";
+import { PresenceFilter, assessPresence } from "./signalPresence";
 import { ScopeMeasurementsBar } from "./ScopeMeasurements";
 import { ScopeSettingsPanel, ScopeToolbar } from "./ScopeControls";
 import { DsoCommand, MeterMode, dsoRangesForMode, formatSi, modeLabel, rangeOrLargest, unitForMode } from "./types";
@@ -124,10 +125,35 @@ export function OscilloscopeView({ isActive = false }: { bus?: PluginBus; isActi
   };
   const toolsActive = rel !== null || gateActive || snrActive;
 
+  // ---- Signal presence: logic mode's "No signal" ported to the DSO lane ----
+  // Noise-only input confesses in the measurements bar and, with NULL on,
+  // renders flat at its own mean instead of floating noise. The assessment
+  // runs on the raw display frame so it is independent of REL/GATE/SNR and
+  // of the render pipeline; masking never touches capture or export data.
+  const [autoNull, setAutoNull] = useState(true);
+  const [presenceFilter] = useState(() => new PresenceFilter());
+  const assessment = useMemo(() => {
+    if (displayValues.length < 2) return null;
+    return assessPresence(displayValues, {
+      rangeMax: Number.isFinite(rangeLimit) ? rangeLimit : undefined,
+      frequencyHz: analyzePulses(displayValues, sampleRate).frequency,
+    });
+  }, [displayValues, rangeLimit, sampleRate]);
+  const [nulling, setNulling] = useState(false);
+  useEffect(() => {
+    setNulling(assessment !== null && presenceFilter.update(assessment.present));
+  }, [assessment, presenceFilter]);
+  const flatValues = useMemo(() => {
+    if (!nulling || !autoNull || displayValues.length === 0) return null;
+    const m = mean(displayValues);
+    return displayValues.map(() => m);
+  }, [nulling, autoNull, displayValues]);
+
   // ---- What the plot shows (roll/sweep/Draw animate the plot directly) ----
   const blankPlot = running && (continuous || settings.crawlDurationMs > 0);
   const plotXs = blankPlot ? EMPTY : running ? displayXs : xs;
-  const plotYs = blankPlot ? EMPTY : running || toolsActive ? processed : values;
+  const rawPlotYs = blankPlot ? EMPTY : running || toolsActive ? processed : values;
+  const plotYs = flatValues ?? rawPlotYs;
 
   // Fixed Y window: ±(selected range), widened if the device auto-ranged higher.
   const metaRangeMax = meta && isVoltageMode(meta.mode) === isVoltage ? rangeTable.find((r) => r.value === meta.range)?.max : undefined;
@@ -220,6 +246,7 @@ export function OscilloscopeView({ isActive = false }: { bus?: PluginBus; isActi
 
       {values.length > 0 && (
         <ScopeMeasurementsBar m={measured} unit={unit} sampleRate={sampleRate}>
+          {nulling && <span className="inline-flex items-center rounded bg-fob-orange/40 px-2 py-0.5 text-[10px] font-medium text-fob-orange">No signal{autoNull ? " — noise nulled" : ""}</span>}
           {isClipping && <span className="inline-flex items-center rounded bg-fob-red/60 px-2 py-0.5 text-[10px] font-medium text-fob-red">Clipping</span>}
           {noise && <span className="inline-flex items-center rounded bg-fob-border/40 px-2 py-0.5 text-[10px] font-medium text-fob-text-dim">Noise: {formatSi(noise.peakToPeak, unit)} pp</span>}
         </ScopeMeasurementsBar>
@@ -239,7 +266,9 @@ export function OscilloscopeView({ isActive = false }: { bus?: PluginBus; isActi
         cursorsOn={settings.cursorsOn} onToggleCursors={markers.toggleCursors}
         noise={{
           relActive: rel !== null, gateActive, snrActive, calibrated: noise !== null,
+          autoNullActive: autoNull,
           toggleRel, toggleGate: () => setGateActive((g) => !g), toggleSnr: () => setSnrActive((v) => !v),
+          toggleAutoNull: () => setAutoNull((v) => !v),
         }}
         onSave={save} onCsv={exportCsv} onJson={exportJson}
       />
