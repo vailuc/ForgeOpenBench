@@ -341,6 +341,12 @@ const rimDots = EVENTS.filter(e => e.kind === 'star' || e.kind === 'fork').map((
 const BODIES = [
   // a small instrument leaves the bench and becomes its own center of gravity
   { id: 'first-planet', type: 'planet', d: '2026-12-25', r: 183, speed: 0.027, ph: 4.1, size: 3.0, col: '#818cf8', moons: [] },
+  // the method planet — born before the window, quiet the whole season, AWAKENED
+  // christmas day. preborn bodies render dim-but-present from the start and ignite
+  // when the replay crosses their day: the sky confesses the difference between
+  // being born in the season and waking up in it. closer to the heart than the
+  // instruments — method is more fundamental than tools.
+  { id: 'method-planet', type: 'planet', d: '2026-12-25', preborn: true, r: 148, speed: 0.019, ph: 2.6, size: 2.4, col: PAL.frostberry, moons: [] },
   // the belt — small fragments of bench tissue flying outward; first rock, christmas day
   { id: 'first-belt-rock', type: 'asteroid', d: '2026-12-25', r: 209, speed: 0.017, ph: 1.2, size: 1.25, col: '#94a3b8' },
 ];
@@ -376,19 +382,23 @@ function drawOrrery(wall) {
     octx.fillStyle = hexA(p.col, 0.85);
     octx.beginPath(); octx.arc(x, y, p.size, 0, Math.PI * 2); octx.fill();
   }
-  // real bodies — absent before their inception, then they bloom into the sky
+  // real bodies — absent before their inception, then they bloom into the sky.
+  // preborn bodies were always in the sky: dim-but-present before their day,
+  // igniting when the replay crosses it — awake, not born.
   for (const b of BODIES) {
-    if (b.t > tCur) continue;
-    if (!b.born) b.born = wall;
-    const age = Math.min(1, (wall - b.born) / 2200);
+    const ignited = b.t <= tCur;
+    if (!b.preborn && !ignited) continue;
+    if (ignited && !b.born) b.born = wall;
+    const age = ignited ? Math.min(1, (wall - b.born) / 2200) : 1;
+    const dim = b.preborn && !ignited;
     const a = b.ph + t * b.speed;
     const x = cx + Math.cos(a) * b.r * os, y = cy + Math.sin(a) * b.r * os * 0.92;
     if (b.type === 'planet') {
-      bloom(octx, x, y, b.size * 3.8 * age, b.col, 0.55 * age);
-      octx.fillStyle = hexA(b.col, 0.95 * age);
-      octx.beginPath(); octx.arc(x, y, b.size * age, 0, Math.PI * 2); octx.fill();
+      if (!dim) bloom(octx, x, y, b.size * 3.8 * age, b.col, 0.55 * age);
+      octx.fillStyle = hexA(b.col, (dim ? 0.22 : 0.95) * age);
+      octx.beginPath(); octx.arc(x, y, b.size * (dim ? 0.8 : 1) * age, 0, Math.PI * 2); octx.fill();
       // moons — the machinery orbits whatever truth eventually hangs here
-      for (const m of b.moons) {
+      if (!dim) for (const m of b.moons) {
         const ma = m.ph + t * m.speed;
         const mx = x + Math.cos(ma) * m.r * os, my = y + Math.sin(ma) * m.r * os;
         octx.fillStyle = hexA(m.col, 0.85 * age);
