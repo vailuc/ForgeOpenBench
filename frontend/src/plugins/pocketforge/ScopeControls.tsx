@@ -107,11 +107,17 @@ export interface NoiseTools {
   relActive: boolean;
   gateActive: boolean;
   snrActive: boolean;
+  /** AUTO-NULL flattens floating-input noise when no signal is present. Opt-in — off by default (PR40 review). */
+  autoNullActive: boolean;
+  /** RAW keeps the untransformed input visible in the corner inset. On by default — the instrument's standing witness. */
+  rawActive: boolean;
   /** GATE and SNR need a noise calibration first. */
   calibrated: boolean;
   toggleRel: () => void;
   toggleGate: () => void;
   toggleSnr: () => void;
+  toggleAutoNull: () => void;
+  toggleRaw: () => void;
 }
 
 /** Run/Stop, display options, analysis toggles and export. */
@@ -179,6 +185,8 @@ export function ScopeToolbar({ settings: s, update, yFixedLabel, running, connec
       <button onClick={noise.toggleRel} disabled={!hasData} title={H.rel} className={toggleClass(noise.relActive)}>{noise.relActive ? "REL ON" : "REL"}</button>
       <button onClick={noise.toggleGate} disabled={!noise.calibrated} title={H.gate} className={toggleClass(noise.gateActive)}>{noise.gateActive ? "GATE ON" : "GATE"}</button>
       <button onClick={noise.toggleSnr} disabled={!noise.calibrated} title={H.snr} className={toggleClass(noise.snrActive)}>{noise.snrActive ? "SNR ON" : "SNR"}</button>
+      <button onClick={noise.toggleAutoNull} title={H.null} className={toggleClass(noise.autoNullActive)}>{noise.autoNullActive ? "NULL ON" : "NULL"}</button>
+      <button onClick={noise.toggleRaw} disabled={!hasData} title={H.raw} className={toggleClass(noise.rawActive)}>{noise.rawActive ? "RAW ON" : "RAW"}</button>
       {running ? (
         <button onClick={onStop} title={H.stop} className="px-3 py-1 rounded bg-fob-red text-fob-text text-[10px] font-bold">Stop</button>
       ) : (
