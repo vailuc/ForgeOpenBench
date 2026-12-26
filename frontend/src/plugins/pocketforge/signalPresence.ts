@@ -13,7 +13,7 @@
  * well below any real signal at that range.
  */
 
-export type PresenceReason = "signal-amplitude" | "periodic-lock" | "noise-floor" | "empty";
+export type PresenceReason = "signal-amplitude" | "periodic-lock" | "dc-offset" | "noise-floor" | "empty";
 
 export interface PresenceAssessment {
   present: boolean;
@@ -35,6 +35,19 @@ const RANGE_FRACTION = 0.02;
 const MIN_SPAN_FLOOR = 0.025;
 /** A calibrated noise floor counts double — noise twice its measured self is suspicious enough. */
 const CALIBRATED_MARGIN = 2;
+/**
+ * A mean offset from zero at or above 1% of range counts as a real DC signal.
+ * Floating inputs drift near zero mean — the input impedance pulls toward
+ * ground — while a rail does not. This is the witness amplitude-span cannot
+ * provide: a perfect rail has zero span by definition, so span-only detection
+ * nulls every DC measurement (Seb's falsification, PR40 review 2026-12-25).
+ * At 1% of range, a few-mV floating offset cannot masquerade as a rail at
+ * bench ranges; honestly-small DC near zero remains ambiguous — by design,
+ * the hint frames presence as a question, not a verdict.
+ */
+const DC_OFFSET_FRACTION = 0.01;
+/** Absolute floor for the dc-offset witness when the range is unknown. */
+const DC_OFFSET_FLOOR = 0.05;
 
 export function spanOf(samples: ArrayLike<number>): number {
   if (samples.length === 0) return 0;
@@ -45,6 +58,13 @@ export function spanOf(samples: ArrayLike<number>): number {
     if (v > max) max = v;
   }
   return max - min;
+}
+
+export function meanOf(samples: ArrayLike<number>): number {
+  if (samples.length === 0) return 0;
+  let acc = 0;
+  for (let i = 0; i < samples.length; i++) acc += samples[i];
+  return acc / samples.length;
 }
 
 /**
@@ -64,6 +84,8 @@ export function assessPresence(
   const calibrated = (opts.calibratedNoisePp ?? 0) * CALIBRATED_MARGIN;
   const threshold = Math.max((opts.rangeMax ?? 0) * RANGE_FRACTION, calibrated, MIN_SPAN_FLOOR);
   if (span >= threshold) return { present: true, reason: "signal-amplitude", span };
+  const dcThreshold = Math.max((opts.rangeMax ?? 0) * DC_OFFSET_FRACTION, DC_OFFSET_FLOOR);
+  if (Math.abs(meanOf(samples)) >= dcThreshold) return { present: true, reason: "dc-offset", span };
   const f = opts.frequencyHz;
   if (typeof f === "number" && Number.isFinite(f) && f > 0) {
     return { present: true, reason: "periodic-lock", span };

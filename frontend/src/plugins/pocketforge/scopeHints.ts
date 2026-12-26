@@ -27,7 +27,7 @@ export const SCOPE_HINTS = {
   gate: "GATE: flatten noise near the average (within 2× the noise measured by Calibrate).",
   snr: "SNR: set values within N× the calibrated noise to zero; set N with the slider.",
   calibrate: "Measure the noise of the current capture (probes shorted or on a quiet signal). GATE and SNR use it.",
-  null: "NULL: flatten floating-input noise when no signal is present. The raw capture is never altered.",
+  null: "NULL: flatten floating-input noise when no signal is present. Off by default — noise on an open input is normal and informative. The raw capture and all measurements are never altered.",
   run: "Start a capture, or arm the trigger (Space).",
   stop: "Stop capturing or disarm the trigger (Space).",
   save: "Save the capture to FOB's server (kept in the browser if the server is unreachable).",

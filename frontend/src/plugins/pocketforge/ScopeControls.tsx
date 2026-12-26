@@ -107,7 +107,7 @@ export interface NoiseTools {
   relActive: boolean;
   gateActive: boolean;
   snrActive: boolean;
-  /** AUTO-NULL flattens floating-input noise when no signal is present. On by default. */
+  /** AUTO-NULL flattens floating-input noise when no signal is present. Opt-in — off by default (PR40 review). */
   autoNullActive: boolean;
   /** GATE and SNR need a noise calibration first. */
   calibrated: boolean;

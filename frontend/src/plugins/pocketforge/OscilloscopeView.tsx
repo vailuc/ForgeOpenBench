@@ -21,6 +21,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type uPlot from "uplot";
 import { analyzePulses, refineTriggerIndex } from "./pulseMetrics";
 import { PresenceFilter, assessPresence } from "./signalPresence";
+import { JitterInset } from "./JitterInset";
 import { ScopeMeasurementsBar } from "./ScopeMeasurements";
 import { ScopeSettingsPanel, ScopeToolbar } from "./ScopeControls";
 import { DsoCommand, MeterMode, dsoRangesForMode, formatSi, modeLabel, rangeOrLargest, unitForMode } from "./types";
@@ -136,7 +137,7 @@ export function OscilloscopeView({ isActive = false }: { bus?: PluginBus; isActi
   // renders flat at its own mean instead of floating noise. The assessment
   // runs on the raw display frame so it is independent of REL/GATE/SNR and
   // of the render pipeline; masking never touches capture or export data.
-  const [autoNull, setAutoNull] = useState(true);
+  const [autoNull, setAutoNull] = useState(false);
   const [presenceFilter] = useState(() => new PresenceFilter());
   const assessment = useMemo(() => {
     if (displayValues.length < 2) return null;
@@ -191,9 +192,12 @@ export function OscilloscopeView({ isActive = false }: { bus?: PluginBus; isActi
   });
   // One-shot: the capture on screen, gated to A–B with cursors on.
   // Continuous: the last complete capture, never across the join of two.
+  // Measurements ALWAYS run on the un-flattened samples (Seb's falsification,
+  // PR40 review: the nulled trace read Vpp=0 on a real 150mV dip). NULL is a
+  // display transform only; the measurement path never sees it.
   const measured = useScopeMeasurements(
     continuous ? EMPTY : plotXs.length ? plotXs : xs,
-    continuous ? capture.lastCapture : plotYs.length ? plotYs : values,
+    continuous ? capture.lastCapture : rawPlotYs.length ? rawPlotYs : values,
     sampleRate,
     continuous ? null : markers.cursors,
   );
@@ -245,6 +249,9 @@ export function OscilloscopeView({ isActive = false }: { bus?: PluginBus; isActi
           yRange={yRange}
           plugins={markers.plugins}
         />
+        {flatValues !== null && values.length > 1 && (
+          <JitterInset xs={xs} ys={running || toolsActive ? processed : values} unit={unit} />
+        )}
         {running && values.length === 0 && (
           <div className="absolute inset-0 flex items-center justify-center bg-fob-bg/80 text-fob-text-dim text-sm pointer-events-none">
             {triggered
@@ -256,7 +263,7 @@ export function OscilloscopeView({ isActive = false }: { bus?: PluginBus; isActi
 
       {values.length > 0 && (
         <ScopeMeasurementsBar m={measured} unit={unit} sampleRate={sampleRate}>
-          {nulling && <span className="inline-flex items-center rounded bg-fob-orange/40 px-2 py-0.5 text-[10px] font-medium text-fob-orange">No signal{autoNull ? " — noise nulled" : ""}</span>}
+          {nulling && <span className="inline-flex items-center rounded bg-fob-orange/40 px-2 py-0.5 text-[10px] font-medium text-fob-orange">Low signal — input floating?{autoNull ? " (noise nulled)" : ""}</span>}
           {isClipping && <span className="inline-flex items-center rounded bg-fob-red/60 px-2 py-0.5 text-[10px] font-medium text-fob-red">Clipping</span>}
           {noise && <span className="inline-flex items-center rounded bg-fob-border/40 px-2 py-0.5 text-[10px] font-medium text-fob-text-dim">Noise: {formatSi(noise.peakToPeak, unit)} pp</span>}
         </ScopeMeasurementsBar>
