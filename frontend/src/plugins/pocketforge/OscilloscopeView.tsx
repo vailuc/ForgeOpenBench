@@ -263,7 +263,17 @@ export function OscilloscopeView({ isActive = false }: { bus?: PluginBus; isActi
 
       {values.length > 0 && (
         <ScopeMeasurementsBar m={measured} unit={unit} sampleRate={sampleRate}>
-          {nulling && <span className="inline-flex items-center rounded bg-fob-orange/40 px-2 py-0.5 text-[10px] font-medium text-fob-orange">Low signal — input floating?{autoNull ? " (noise nulled)" : ""}</span>}
+          {assessment && (
+            <span
+              className="inline-flex items-center gap-1.5 rounded bg-fob-border/40 px-2 py-0.5 text-[10px] font-medium text-fob-text-dim"
+              title="Input witness — always on, never a verdict. The raw input span, and whether the frame reads as signal or as floating-input noise. Measurements always use the raw samples; NULL only affects the display."
+            >
+              <span className={`inline-block h-1.5 w-1.5 rounded-full ${nulling ? "bg-fob-orange" : "bg-fob-green"}`} />
+              {nulling
+                ? `input floating? ${formatSi(assessment.span, unit)}pp${autoNull ? " — nulled" : ""}`
+                : `input ${formatSi(assessment.span, unit)}pp`}
+            </span>
+          )}
           {isClipping && <span className="inline-flex items-center rounded bg-fob-red/60 px-2 py-0.5 text-[10px] font-medium text-fob-red">Clipping</span>}
           {noise && <span className="inline-flex items-center rounded bg-fob-border/40 px-2 py-0.5 text-[10px] font-medium text-fob-text-dim">Noise: {formatSi(noise.peakToPeak, unit)} pp</span>}
         </ScopeMeasurementsBar>
