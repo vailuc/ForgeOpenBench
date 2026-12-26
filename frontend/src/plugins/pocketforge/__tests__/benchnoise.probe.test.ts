@@ -31,3 +31,16 @@ describe("bench noise probe — real exported floating captures", () => {
     expect(r.present).toBe(true);
   });
 });
+
+describe("bench dc-rail fixture — Seb's case in physical volts", () => {
+  it("noisy 1.33V rail at 10V range reads present via dc-offset, amplitude test fails", async () => {
+    const d = (await import("./fixtures/bench-dc-rail-noisy.json")).default;
+    const pm = analyzePulses(d.ys, d.sampleRate);
+    const r = assessPresence(d.ys, { rangeMax: 10, frequencyHz: pm.frequency });
+    console.log("rail frequency:", pm.frequency, "| presence:", r.present, r.reason, "| span:", r.span);
+    // span 95mV < 2% of 10V (200mV): amplitude alone cannot save it.
+    // |mean| 1.33V >> 1% of 10V: the dc-offset witness must be what fires.
+    expect(r.present).toBe(true);
+    expect(r.reason).toBe("dc-offset");
+  });
+});
