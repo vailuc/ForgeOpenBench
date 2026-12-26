@@ -445,7 +445,11 @@ describe("autoDetectLaProtocol", () => {
     // Small signals may tie with UART; real I2C fixtures verify protocol detection.
   });
   it("returns a positive score for the synthetic pattern", () => {
-    const samples = generateLaTestPattern(1_000_000, 1).samples;
+    // 0.1s duration: the protocol content is front-loaded in the first few
+    // milliseconds; the rest of the full-second pattern is idle padding that
+    // the exhaustive autodetect scan paid 12s+ locally / 32s+ on shared CI
+    // runners to scan — flaky-red on main (2026-12-26, run 51888042207).
+    const samples = generateLaTestPattern(1_000_000, 0.1).samples;
     const result = autoDetectLaProtocol(cap(samples, 1_000_000));
     expect(result.score).toBeGreaterThan(0);
     expect(result.tab).toMatch(/^(uart|i2c|spi|can|onewire|swd|jtag|modbus)$/);
@@ -539,7 +543,7 @@ describe("autoDetectLaProtocolMulti", () => {
   });
 
   it("returns results sorted by score descending", () => {
-    const samples = generateLaTestPattern(1_000_000, 1).samples;
+    const samples = generateLaTestPattern(1_000_000, 0.1).samples;
     const results = autoDetectLaProtocolMulti(cap(samples, 1_000_000));
     for (let i = 1; i < results.length; i++) {
       expect(results[i]!.score).toBeLessThanOrEqual(results[i - 1]!.score);
@@ -547,7 +551,7 @@ describe("autoDetectLaProtocolMulti", () => {
   });
 
   it("detects all 3 protocols in generateLaTestPattern (UART + I2C + SPI)", () => {
-    const samples = generateLaTestPattern(1_000_000, 1).samples;
+    const samples = generateLaTestPattern(1_000_000, 0.1).samples;
     const results = autoDetectLaProtocolMulti(cap(samples, 1_000_000));
     const tabs = results.map(r => r.tab);
     console.log("Pattern detect results:", JSON.stringify(results.map(r => ({ tab: r.tab, score: r.score, reason: r.reason }))));
@@ -561,7 +565,7 @@ describe("autoDetectLaProtocolMulti", () => {
     //   UART: D0 (TX), 115200 baud
     //   I2C:  D1=SCL, D2=SDA, addr 0x50
     //   SPI:  D3=MOSI, D4=MISO, D5=SCK, D6=CS, mode 0
-    const samples = generateLaTestPattern(1_000_000, 1).samples;
+    const samples = generateLaTestPattern(1_000_000, 0.1).samples;
     const results = autoDetectLaProtocolMulti(cap(samples, 1_000_000));
     const byTab = new Map(results.map(r => [r.tab, r]));
     console.log("Ground truth test results:", JSON.stringify(results.map(r => ({
@@ -1094,7 +1098,7 @@ describe("scoreProtocolProperties", () => {
   });
 
   it("returns at most 3 candidates", () => {
-    const samples = generateLaTestPattern(1_000_000, 1).samples;
+    const samples = generateLaTestPattern(1_000_000, 0.1).samples;
     const profile = classifySignal(samples, 8, 1_000_000);
     const candidates = scoreProtocolProperties(profile);
     expect(candidates.length).toBeLessThanOrEqual(3);
