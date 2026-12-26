@@ -138,6 +138,11 @@ export function OscilloscopeView({ isActive = false }: { bus?: PluginBus; isActi
   // runs on the raw display frame so it is independent of REL/GATE/SNR and
   // of the render pipeline; masking never touches capture or export data.
   const [autoNull, setAutoNull] = useState(false);
+  // RAW inset: the untransformed input witness, user-controlled and on by
+  // default (chef's design — "we see the raw tips"). When NULL flattening
+  // engages, the inset appears regardless of the toggle: hiding data without
+  // witness is the original sin this rework exists to answer.
+  const [rawActive, setRawActive] = useState(true);
   const [presenceFilter] = useState(() => new PresenceFilter());
   const assessment = useMemo(() => {
     if (displayValues.length < 2) return null;
@@ -249,8 +254,8 @@ export function OscilloscopeView({ isActive = false }: { bus?: PluginBus; isActi
           yRange={yRange}
           plugins={markers.plugins}
         />
-        {flatValues !== null && values.length > 1 && (
-          <JitterInset xs={xs} ys={running || toolsActive ? processed : values} unit={unit} />
+        {(rawActive || flatValues !== null) && displayValues.length > 1 && (
+          <JitterInset xs={displayXs} ys={displayValues} unit={unit} />
         )}
         {running && values.length === 0 && (
           <div className="absolute inset-0 flex items-center justify-center bg-fob-bg/80 text-fob-text-dim text-sm pointer-events-none">
@@ -294,8 +299,10 @@ export function OscilloscopeView({ isActive = false }: { bus?: PluginBus; isActi
         noise={{
           relActive: rel !== null, gateActive, snrActive, calibrated: noise !== null,
           autoNullActive: autoNull,
+          rawActive,
           toggleRel, toggleGate: () => setGateActive((g) => !g), toggleSnr: () => setSnrActive((v) => !v),
           toggleAutoNull: () => setAutoNull((v) => !v),
+          toggleRaw: () => setRawActive((v) => !v),
         }}
         onSave={save} onCsv={exportCsv} onJson={exportJson}
       />
