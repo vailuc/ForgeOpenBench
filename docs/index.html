@@ -408,6 +408,7 @@ BODIES.forEach(b => b.t = evT(b.d));
    by seeded rng: the COUNT is truth, positions are weather. names never
    travel; the sky confesses shapes only. absence of the feed is honest
    absence — no invented stillness, just an empty layer. */
+const strSeed = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h | 0; };
 const METEORS = [];
 if (typeof SKY_FEED !== 'undefined' && SKY_FEED.repos) {
   const REPO_HUE = {
@@ -416,7 +417,6 @@ if (typeof SKY_FEED !== 'undefined' && SKY_FEED.repos) {
     'vailuc/agent-riper-12': PAL.frostberry,  // method's own color
     'vailuc/pokit-pro-web-gui': '#94a3b8',    // the old harbor — slate, elder, quiet
   };
-  const strSeed = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h | 0; };
   const DAYMS = 86400000;
   for (const [repo, d] of Object.entries(SKY_FEED.repos)) {
     const col = REPO_HUE[repo] || PAL.ice;
@@ -447,6 +447,66 @@ if (typeof SKY_FEED !== 'undefined' && SKY_FEED.repos) {
       }
     }
   }
+}
+/* ============ the real sky — true showers falling inside the window ============
+   the replay window honestly contains two of the year's great showers:
+   the leonids peaked nov 17, the geminids dec 13-14 — the season's sky
+   confesses the sky. grammar opposite to traffic: bench meteors converge
+   inward on the heart, but shower meteors RADIATE — every trail's backward
+   extension passes through one fixed point, the radiant. a visitor who knows
+   their sky recognizes the leonids without a label — truth you can check
+   against the real world. honesty: exact peak dates, real radiant geometry,
+   real speed character (leonids fast, geminids slower and brighter);
+   density is stylized, not literal ZHR — the confession is the dates. */
+const SHOWERS = [];
+[
+  { peak: '2026-11-17T21:00:00Z', spanD: 2.5, n: 170, col: '#d6ecff', speed: 2.0, rrad: 196, rang: -2.15, w: 1.1 },  // leonids — fast ice-white, upper-left rim
+  { peak: '2026-12-14T02:00:00Z', spanD: 4.0, n: 210, col: '#fff3d6', speed: 1.15, rrad: 170, rang: 0.62, w: 1.5 },  // geminids — slower, brighter, warmer, right side
+].forEach(sh => {
+  const peakT = new Date(sh.peak).getTime();
+  const DAY = 86400000;
+  const rng0 = mulberry(strSeed('shower' + sh.peak));
+  for (let i = 0; i < sh.n; i++) {
+    // triangular density around the peak — quiet shoulders, dense maximum night
+    const spread = (rng0() + rng0() - 1) * sh.spanD * 0.5 * DAY;
+    const t0 = peakT + spread;
+    const az = rng0() * Math.PI * 2;          // offset direction from radiant
+    const off = 24 + rng0() * 150;            // how far from the radiant it kindles
+    SHOWERS.push({
+      t0, dur: (0.35 + rng0() * 0.5) * DAY / (sh.speed * 4),
+      sh, az, off, len: 55 + rng0() * 90, seed: rng0(),
+    });
+  }
+});
+function drawShowers(cx, cy, os, wall) {
+  octx.save();
+  octx.globalCompositeOperation = 'lighter';
+  for (const s of SHOWERS) {
+    if (tCur < s.t0 || tCur > s.t0 + s.dur) continue;
+    const u = (tCur - s.t0) / s.dur;
+    const sh = s.sh;
+    const rx = cx + Math.cos(sh.rang) * sh.rrad * os, ry = cy + Math.sin(sh.rang) * sh.rrad * os * 0.92;
+    // kindle point offset from the radiant; flight direction points AWAY from it —
+    // the backward extension of every trail passes through the radiant
+    const kx = rx + Math.cos(s.az) * s.off * os, ky = ry + Math.sin(s.az) * s.off * os;
+    let dx = kx - rx, dy = ky - ry;
+    const dl = Math.hypot(dx, dy) || 1; dx /= dl; dy /= dl;
+    const ease = u * sh.speed;
+    const hx = kx + dx * s.len * ease * os, hy = ky + dy * s.len * ease * os;
+    const tb = Math.max(0, ease - 0.35);
+    const tx = kx + dx * s.len * tb * os, ty = ky + dy * s.len * tb * os;
+    const fade = Math.min(1, u / 0.1) * Math.min(1, (1 - u) / 0.4);
+    if (fade <= 0.02) continue;
+    const grad = octx.createLinearGradient(hx, hy, tx, ty);
+    grad.addColorStop(0, hexA(sh.col, 0.8 * fade));
+    grad.addColorStop(1, hexA(sh.col, 0));
+    octx.strokeStyle = grad;
+    octx.lineWidth = sh.w * os;
+    octx.lineCap = 'round';
+    octx.beginPath(); octx.moveTo(tx, ty); octx.lineTo(hx, hy); octx.stroke();
+    bloom(octx, hx, hy, sh.w * 1.8 * os, sh.col, 0.4 * fade);
+  }
+  octx.restore();
 }
 function drawMeteors(cx, cy, os, wall) {
   octx.save();
@@ -538,6 +598,7 @@ function drawOrrery(wall) {
     }
   }
   drawMeteors(cx, cy, os, wall);
+  drawShowers(cx, cy, os, wall);
   const hb = 1 + pulse * 0.55;
   const blobs = [
     { col: PAL.pine, r: 15, a: t * 0.31, d: 15 },
