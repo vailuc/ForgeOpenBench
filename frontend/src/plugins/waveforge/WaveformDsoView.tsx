@@ -10,6 +10,9 @@ import { TriggerPanel } from "./TriggerPanel";
 import { MathPanel } from "./MathPanel";
 import { MeasurementBar } from "./MeasurementBar";
 import { createSeamDetector } from "./streamSeams";
+import { createTimeStream } from "./timeStream";
+import { bucketMinMax } from "./pixelBuckets";
+import { chunkStartIndex, indexToSeconds } from "./rollWindow";
 import { MeasurementsPanel } from "./MeasurementsPanel";
 import { CursorsPanel } from "./CursorsPanel";
 import type { Measurements, VerticalState, HorizontalState, TriggerState, MathState, MeasurementKey, TraceSnapshot, ScopePreset, Cursor } from "./scopeTypes";
@@ -734,6 +737,22 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
   const seamDetRef = useRef(createSeamDetector());
   const seamCountRef = useRef(0);
   const [seams, setSeams] = useState(0);
+  // Adaptive cheap-drop: when per-chunk processing cost approaches the arrival
+  // interval, whole chunks are skipped before the expensive per-sample loop.
+  // Skipped chunks register as seams through the capture timestamps — the chip
+  // confesses what freshness cost. Self-regulating both directions.
+  // True time-driven roll: time-indexed streams (NaN holes render as gaps).
+  // 2M samples per channel — covers the visible window at any decimated rate.
+  const rollStream1Ref = useRef(createTimeStream(2_000_000));
+  const rollStream2Ref = useRef(createTimeStream(2_000_000));
+  const lastChunkRateRef = useRef(0);
+  const rollThrottleRef = useRef(0);
+  const dropStrideRef = useRef(1);
+  const dropPhaseRef = useRef(0);
+  const lastArrivalRef = useRef(0);
+  const procCostRef = useRef(0);
+  const arrivalIvRef = useRef(0);
+  const adaptTRef = useRef(0);
   const renderCount = useRef(0);
   const renderRateT0 = useRef(0);
   const totalBytes = useRef(0);
@@ -746,6 +765,57 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
   };
   const triggerSource = (onCh2: boolean, rate: number) => triggerSamples((onCh2 ? ch2Buf : ch1Buf).current,
     triggerRef.current.coupling, rate, triggerDc(), (onCh2 ? ch2VerticalRef : ch1VerticalRef).current.vDiv);
+  // ── True time-driven roll render ─────────────────────────────────────
+  // The window is pinned to the stream head: live edge always at the right.
+  // X is seconds at the effective rate; holes in the streams are NaN and
+  // break the trace exactly where time passed without data. Envelope shape:
+  // each pixel column contributes its min/max interleaved — the scope-band
+  // look — so a narrow spike survives any window compression.
+  const renderRoll = useCallback(() => {
+    const plot = plotRef.current;
+    if (!plot) return;
+    const rate = lastChunkRateRef.current || sampleRateRef.current || 1_000_000;
+    const head = rollStream1Ref.current.head();
+    if (head === 0) return;
+
+    const windowMs = sDivToWindowMs(horizontalRef.current.sDiv);
+    const windowSamples = Math.max(100, Math.round((windowMs / 1000) * rate));
+    const from = Math.max(0, head - windowSamples);
+    const to = head;
+
+    const columns = Math.max(200, (plot.width ?? 800) * 2);
+    const ys1 = rollStream1Ref.current.extract(from, to);
+    const ys2 = rollStream2Ref.current.extract(from, to);
+    const b1 = bucketMinMax(ys1, columns);
+    const b2 = bucketMinMax(ys2, columns);
+
+    // Interleave each column's max,min at duplicated x: vertical envelope
+    // segments with micro-connectors, holes as NaN pairs breaking the line.
+    const n = columns * 2;
+    const xs = new Float64Array(n);
+    const ch1 = new Float64Array(n);
+    const ch2 = new Float64Array(n);
+    const span = to - from;
+    for (let c = 0; c < columns; c++) {
+      const x = indexToSeconds(from + ((c + 0.5) * span) / columns, rate);
+      const j = c * 2;
+      xs[j] = x;
+      xs[j + 1] = x;
+      ch1[j] = b1.maxs[c];
+      ch1[j + 1] = b1.mins[c];
+      ch2[j] = b2.maxs[c];
+      ch2[j + 1] = b2.mins[c];
+    }
+    const empty = new Float64Array(n);
+    plot.batch(() => {
+      plot.setData([xs, ch1, ch2, empty] as never);
+      plot.setScale("x", {
+        min: indexToSeconds(from, rate),
+        max: indexToSeconds(to, rate),
+      });
+    });
+  }, []);
+
   const pushData = useCallback((chunk: UsbDataChunk) => {
     // A gap in capture-time spacing is time the trace does not contain.
     // The display stays fresh (bridge drops superseded frames); the seams
@@ -754,6 +824,20 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
       seamCountRef.current += 1;
       setSeams(seamCountRef.current);
     }
+    // Cheap-drop gate: skipping is near-free (no per-sample work), and the gap
+    // is already confessed above through the capture timestamps.
+    const arrivalNow = performance.now();
+    if (lastArrivalRef.current > 0) {
+      const iv = arrivalNow - lastArrivalRef.current;
+      arrivalIvRef.current = arrivalIvRef.current === 0 ? iv : arrivalIvRef.current * 0.8 + iv * 0.2;
+    }
+    lastArrivalRef.current = arrivalNow;
+    // never in single mode: a one-shot capture is finite and must be complete
+    if (dropStrideRef.current > 1 && acquireModeRef.current !== "single-armed" && acquireModeRef.current !== "single-held") {
+      dropPhaseRef.current = (dropPhaseRef.current + 1) % dropStrideRef.current;
+      if (dropPhaseRef.current !== 0) return;
+    }
+    const chunkCostT0 = performance.now();
     const bytes = chunk.data ?? Uint8Array.from(atob(chunk.b64), c => c.charCodeAt(0));
     const gain1 = activeRangeRef.current.ch1 / 256;
     const gain2 = activeRangeRef.current.ch2 / 256;
@@ -787,6 +871,15 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
     for (const v of new1) ch1Buf.current.push(v);
     for (const v of new2) ch2Buf.current.push(v);
 
+    // Feed the time-indexed roll streams. Capture timestamps place every sample
+    // at its absolute index; gaps in coverage stay holes forever.
+    lastChunkRateRef.current = chunk.rate;
+    const startIdx = chunk.captureTsUs !== undefined
+      ? chunkStartIndex(chunk.captureTsUs, new1.length, chunk.rate)
+      : rollStream1Ref.current.head();
+    rollStream1Ref.current.append(startIdx, new1);
+    rollStream2Ref.current.append(startIdx, new2);
+
     // Trim filter rings alongside buffers
     if (filtRing1.current.length > ch1Buf.current.length) {
       filtRing1.current = filtRing1.current.slice(-ch1Buf.current.length);
@@ -817,6 +910,15 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
     const mode = acquireModeRef.current;
     const nowPerf = performance.now();
     if (mode === "stopped" || mode === "single-held") return;
+    if (mode === "rolling") {
+      // The true time-driven roll: repaint the window pinned to NOW, never
+      // re-aligned to triggers. What the eye sees is time, not trigger luck.
+      if (nowPerf - rollThrottleRef.current > 33) {
+        rollThrottleRef.current = nowPerf;
+        renderRoll();
+      }
+      return;
+    }
     chunkTimes.current.push(chunkT0);
     if (chunkTimes.current.length > 20) chunkTimes.current.shift();
 
@@ -830,6 +932,22 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
       console.log(`[DSO] data age: received ${sampleMs.toFixed(0)}ms of sample data in ${wallMs.toFixed(0)}ms wall time (diff=${(sampleMs - wallMs).toFixed(0)}ms)`);
       totalBytes.current = 0;
       dataAgeT0.current = performance.now();
+    }
+
+    // Adapt the drop stride twice a second: cost rising toward the arrival
+    // interval means the browser is the bottleneck — shed whole chunks rather
+    // than let the event queue (and the lie) grow without bound.
+    const cost = performance.now() - chunkCostT0;
+    procCostRef.current = procCostRef.current === 0 ? cost : procCostRef.current * 0.8 + cost * 0.2;
+    if (arrivalNow - adaptTRef.current > 500) {
+      adaptTRef.current = arrivalNow;
+      const iv = arrivalIvRef.current;
+      const load = iv > 0 ? procCostRef.current / iv : 0;
+      if (load > 0.7 && dropStrideRef.current < 8) {
+        dropStrideRef.current += 1;
+      } else if (load < 0.4 && dropStrideRef.current > 1) {
+        dropStrideRef.current -= 1;
+      }
     }
 
     // Trigger detection helper — returns crossing index or -1
@@ -900,6 +1018,8 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
     seamDetRef.current.reset();
     seamCountRef.current = 0;
     setSeams(0);
+    rollStream1Ref.current.reset();
+    rollStream2Ref.current.reset();
     filtRing1.current = [];
     filtRing2.current = [];
     dc1.current = new DcTracker();
