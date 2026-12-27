@@ -1,3 +1,4 @@
+import { describe, expect, it } from "vitest";
 import { createSeamDetector } from "./streamSeams";
 
 // nominal frame pacing: ~33.3ms between frames at the default 30fps target

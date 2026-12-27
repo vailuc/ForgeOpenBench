@@ -9,6 +9,7 @@ import { HorizontalPanel } from "./HorizontalPanel";
 import { TriggerPanel } from "./TriggerPanel";
 import { MathPanel } from "./MathPanel";
 import { MeasurementBar } from "./MeasurementBar";
+import { createSeamDetector } from "./streamSeams";
 import { MeasurementsPanel } from "./MeasurementsPanel";
 import { CursorsPanel } from "./CursorsPanel";
 import type { Measurements, VerticalState, HorizontalState, TriggerState, MathState, MeasurementKey, TraceSnapshot, ScopePreset, Cursor } from "./scopeTypes";
@@ -729,6 +730,10 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
 
   // Data push handler
   const chunkTimes = useRef<number[]>([]);
+  // Validity layer: capture-stream seam detection (issue #42 item 3)
+  const seamDetRef = useRef(createSeamDetector());
+  const seamCountRef = useRef(0);
+  const [seams, setSeams] = useState(0);
   const renderCount = useRef(0);
   const renderRateT0 = useRef(0);
   const totalBytes = useRef(0);
@@ -742,6 +747,13 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
   const triggerSource = (onCh2: boolean, rate: number) => triggerSamples((onCh2 ? ch2Buf : ch1Buf).current,
     triggerRef.current.coupling, rate, triggerDc(), (onCh2 ? ch2VerticalRef : ch1VerticalRef).current.vDiv);
   const pushData = useCallback((chunk: UsbDataChunk) => {
+    // A gap in capture-time spacing is time the trace does not contain.
+    // The display stays fresh (bridge drops superseded frames); the seams
+    // where that happened are counted and confessed, never silently absorbed.
+    if (chunk.captureTsUs !== undefined && seamDetRef.current.push(chunk.captureTsUs, chunk.rate)) {
+      seamCountRef.current += 1;
+      setSeams(seamCountRef.current);
+    }
     const bytes = chunk.data ?? Uint8Array.from(atob(chunk.b64), c => c.charCodeAt(0));
     const gain1 = activeRangeRef.current.ch1 / 256;
     const gain2 = activeRangeRef.current.ch2 / 256;
@@ -885,6 +897,9 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
     ch2Buf.current = [];
     mathBuf.current = [];
     phosphorTraces.current = [];
+    seamDetRef.current.reset();
+    seamCountRef.current = 0;
+    setSeams(0);
     filtRing1.current = [];
     filtRing2.current = [];
     dc1.current = new DcTracker();
@@ -1386,6 +1401,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
         ch2={ch2Meas}
         ch1Keys={ch1MeasKeys}
         ch2Keys={ch2MeasKeys}
+        seams={seams}
       />
     </div>
   );

@@ -6,14 +6,15 @@ function buildBinaryFrame(
   rate: number,
   nBytes: number,
   reserved: number,
-  raw: Uint8Array
+  raw: Uint8Array,
+  captureTsUs: bigint = 0n
 ): ArrayBuffer {
   const buf = new ArrayBuffer(24 + raw.length);
   const dv = new DataView(buf);
   dv.setUint32(0, 24 + raw.length, true);
   dv.setUint32(4, rate, true);
   dv.setUint32(8, nBytes, true);
-  dv.setBigUint64(12, 0n, true);
+  dv.setBigUint64(12, captureTsUs, true);
   dv.setUint32(20, reserved, true);
   new Uint8Array(buf, 24).set(raw);
   return buf;
@@ -44,6 +45,22 @@ describe("UsbTransport", () => {
     expect(received!.samples).toBe(4);
     expect(received!.b64).toBe("AQIDBA==");
     expect(received!.data).toBeUndefined();
+    off();
+  });
+
+  it("passes the capture timestamp through instead of discarding it", () => {
+    const transport = new UsbTransport();
+    (transport as unknown as { _deviceInfo: { mode: "la" | "dso" } })._deviceInfo = { mode: "dso" };
+
+    const raw = new Uint8Array([128, 128, 128, 128]);
+    const buf = buildBinaryFrame(4_000_000, raw.length, 0, raw, 1_234_567n);
+
+    let received: UsbDataChunk | null = null;
+    const off = transport.onData((c) => { received = c; });
+    (transport as unknown as { _handleBinary: (b: ArrayBuffer) => void })._handleBinary(buf);
+
+    expect(received).not.toBeNull();
+    expect(received!.captureTsUs).toBe(1_234_567);
     off();
   });
 

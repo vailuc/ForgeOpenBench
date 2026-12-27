@@ -158,6 +158,7 @@ export class UsbTransport implements IUsbTransport {
     const view = new DataView(buf);
     const rate = view.getUint32(4, true);
     const nBytes = view.getUint32(8, true);
+    const captureTsUs = Number(view.getBigUint64(12, true));
     const data = new Uint8Array(buf, 24, Math.min(nBytes, buf.byteLength - 24));
     const reserved = view.getUint32(20, true);
 
@@ -197,6 +198,7 @@ export class UsbTransport implements IUsbTransport {
       samples: Math.floor(nBytes / bps),
       b64: "", // not used in binary mode
       data,
+      captureTsUs,
     };
     this.dataHandlers.forEach(h => h(chunk));
   }
