@@ -569,6 +569,58 @@ def _reacquire_device() -> bool:
     return False
 
 
+# ---------------------------------------------------------------------------
+# Display-lane decimation
+# ---------------------------------------------------------------------------
+# The browser cannot sink the full-rate firehose: at 4 MS/s dual-channel the
+# stream is 8 MB/s of websocket traffic and hundreds of thousands of ring
+# points per render, and every unbounded queue downstream of the source grows
+# without end (observed on the bench as multi-second, ever-growing lag). The
+# display lane therefore ships a decimated stream whose header honestly
+# reports the effective rate — functionally identical to the scope having
+# captured at that rate. Fast transients inside a decimation bin can be
+# missed exactly as they would at the lower rate; peak-preserving decimation
+# is the documented evolution. The full-rate stream is the recording lane's
+# business, when that lane exists.
+
+DISPLAY_RATE_CAP = 1_000_000  # effective samples/s/channel ceiling for the live lane
+
+
+def _decimation_factor(rate_hz: int, cap_hz: int = DISPLAY_RATE_CAP) -> int:
+    if rate_hz <= cap_hz:
+        return 1
+    return -(-rate_hz // cap_hz)  # ceil
+
+
+def _decimate_frame(frame: bytes, factor: int) -> bytes:
+    """Decimate one interleaved-pair DSO frame, rewriting the header honestly.
+
+    Frame layout: [4:msg_len][4:rate_hz][4:n_bytes][8:ts][4:reserved][data].
+    All slicing/assignment below is C-speed; no per-sample Python loop.
+    """
+    if factor <= 1:
+        return frame
+    rate = int.from_bytes(frame[4:8], "little")
+    n_bytes = int.from_bytes(frame[8:12], "little")
+    data = frame[24:24 + n_bytes]
+    step = 2 * factor
+    ch1 = data[0::step]
+    ch2 = data[1::step]
+    out = bytearray(len(ch1) + len(ch2))
+    out[0::2] = ch1
+    out[1::2] = ch2
+    eff_rate = rate // factor
+    n_out = len(out)
+    hdr = (
+        (24 + n_out).to_bytes(4, "little")
+        + eff_rate.to_bytes(4, "little")
+        + n_out.to_bytes(4, "little")
+        + frame[12:20]
+        + frame[20:24]
+    )
+    return hdr + bytes(out)
+
+
 def _capture_loop_rust() -> None:
     """Spawn Rust hantek-capture binary for DSO mode.
     Reads binary frames from stdout and forwards as websocket binary messages."""
@@ -597,8 +649,10 @@ def _capture_loop_rust() -> None:
         rust_bin = Path(__file__).parent / "hantek-capture" / "target" / "debug" / "hantek-capture"
 
     # Target ~30fps worth of bytes per frame, capped between 8KB and 512KB.
-    # Lower fps prevents the frontend queue from backing up, while still looking smooth.
-    target = max(512 * 16, min(512 * 1024, ((cfg.sample_rate_hz // 30 + 511) // 512) * 512))
+    # Byte rate is TWICE the sample rate here — the stream is two interleaved
+    # channels — and the math must say so, or frames pour out at double the
+    # intended cadence.
+    target = max(512 * 16, min(512 * 1024, ((cfg.sample_rate_hz * 2 // 30 + 511) // 512) * 512))
 
     cmd = [
         str(rust_bin),
@@ -688,8 +742,10 @@ def _capture_loop_rust() -> None:
                 first_frame_logged = True
                 log.info(f"Rust first frame after {time.monotonic() - spawn_t0:.2f}s")
 
-            # Forward complete frame to frontend (hdr + rest)
-            broadcast_binary_sync(hdr + frame)
+            # Forward complete frame to frontend (hdr + rest), decimated for
+            # the live display lane — the header then carries the honest
+            # effective rate.
+            broadcast_binary_sync(_decimate_frame(hdr + frame, _decimation_factor(cfg.sample_rate_hz)))
 
         except Exception as e:
             if not state.stop_event.is_set():

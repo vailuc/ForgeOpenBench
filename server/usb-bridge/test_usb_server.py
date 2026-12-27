@@ -150,3 +150,53 @@ class BinaryMailboxTests(unittest.TestCase):
     async def _open_gate(self, gate):
         gate.set()
 
+
+
+class DecimateFrameTests(unittest.TestCase):
+    """Display-lane decimation: the browser cannot sink the full-rate firehose,
+    so the bridge ships a decimated stream whose header honestly reports the
+    effective rate. Functionally identical to the scope having captured at
+    that rate — no hidden transformation."""
+
+    def frame(self, rate, ts, payload):
+        n = len(payload)
+        msg_len = 24 + n
+        return (
+            msg_len.to_bytes(4, "little")
+            + rate.to_bytes(4, "little")
+            + n.to_bytes(4, "little")
+            + ts.to_bytes(8, "little")
+            + (0).to_bytes(4, "little")
+            + payload
+        )
+
+    def test_factor_one_is_identity(self):
+        payload = bytes(range(20))
+        f = self.frame(4_000_000, 12345, payload)
+        out = bridge._decimate_frame(f, 1)
+        self.assertEqual(out, f)
+
+    def test_pairs_survive_interleaved(self):
+        # interleaved ch1,ch2 pairs; decimating by 2 keeps every 2nd pair
+        pairs = [(10, 20), (11, 21), (12, 22), (13, 23), (14, 24), (15, 25)]
+        payload = bytes(v for pair in pairs for v in pair)
+        f = self.frame(4_000_000, 999, payload)
+        out = bridge._decimate_frame(f, 2)
+        data = out[24:]
+        got = [(data[i], data[i + 1]) for i in range(0, len(data), 2)]
+        self.assertEqual(got, [(10, 20), (12, 22), (14, 24)])
+
+    def test_header_reports_effective_rate_and_size(self):
+        payload = bytes(range(40))
+        f = self.frame(4_000_000, 777, payload)
+        out = bridge._decimate_frame(f, 4)
+        self.assertEqual(int.from_bytes(out[4:8], "little"), 1_000_000)
+        self.assertEqual(int.from_bytes(out[8:12], "little"), 10)
+        self.assertEqual(int.from_bytes(out[0:4], "little"), 24 + 10)
+        self.assertEqual(int.from_bytes(out[12:20], "little"), 777, "timestamps pass through untouched")
+
+    def test_factor_choice_caps_effective_rate(self):
+        self.assertEqual(bridge._decimation_factor(4_000_000, 1_000_000), 4)
+        self.assertEqual(bridge._decimation_factor(1_000_000, 1_000_000), 1)
+        self.assertEqual(bridge._decimation_factor(500_000, 1_000_000), 1)
+        self.assertEqual(bridge._decimation_factor(1_500_000, 1_000_000), 2)
