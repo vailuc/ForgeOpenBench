@@ -24,6 +24,7 @@ import { ScopeMeasurementsBar } from "./ScopeMeasurements";
 import { ScopeSettingsPanel, ScopeToolbar } from "./ScopeControls";
 import { DsoCommand, MeterMode, dsoRangesForMode, formatSi, modeLabel, rangeOrLargest, unitForMode } from "./types";
 import { usePokitModel } from "./pokitModel";
+import { assessSampling } from "./samplingValidity";
 import { CAPTURES_VISIBLE, isTriggered, planDsoCapture, useDsoCapture } from "./useDsoCapture";
 import { TRIGGER_POS_MAX, useDsoSettings } from "./useDsoSettings";
 import { SampleRing, useRollPlayback } from "./useRollPlayback";
@@ -165,6 +166,24 @@ export function OscilloscopeView({ isActive = false }: { bus?: PluginBus; isActi
     continuous ? null : markers.cursors,
   );
 
+  // The undersampling confession (validity layer): when the measured signal
+  // outruns what this capture rate can render, the instrument says so. The
+  // trace itself is never touched — the confession rides alongside it.
+  const samplingVerdict = useMemo(
+    () => assessSampling(measured.pulse.frequency, sampleRate, {
+      edgesAtLimit: measured.pulse.riseAtLimit || measured.pulse.fallAtLimit,
+    }),
+    [measured.pulse.frequency, measured.pulse.riseAtLimit, measured.pulse.fallAtLimit, sampleRate],
+  );
+  // In continuous mode the module's hint prescribes one-shot — the right remedy,
+  // since one-shot runs far faster than the BLE stream. In one-shot there is no
+  // faster lane to point at, so the confession stands without a prescription.
+  const samplingHintText = samplingVerdict.hint === null ? null
+    : continuous ? samplingVerdict.hint
+    : samplingVerdict.severity === "unfaithful"
+      ? "Undersampled — trace is not the real shape"
+      : "Shape approximate at this rate";
+
   // ---- Save / export ----
   const payload = () => ({
     plugin: "pocketforge", type: "dso", timestamp: Date.now(),
@@ -224,6 +243,18 @@ export function OscilloscopeView({ isActive = false }: { bus?: PluginBus; isActi
       {values.length > 0 && (
         <ScopeMeasurementsBar m={measured} unit={unit} sampleRate={sampleRate}>
           {isClipping && <span className="inline-flex items-center rounded bg-fob-red/60 px-2 py-0.5 text-[10px] font-medium text-fob-red">Clipping</span>}
+          {samplingHintText && (
+            <span
+              className={`inline-flex items-center rounded px-2 py-0.5 text-[10px] font-medium ${
+                samplingVerdict.severity === "unfaithful" ? "bg-fob-red/40 text-fob-red" : "bg-fob-orange/30 text-fob-orange"
+              }`}
+              title={Number.isFinite(samplingVerdict.samplesPerPeriod)
+                ? `${samplingVerdict.samplesPerPeriod.toFixed(1)} samples per period at ${formatSi(sampleRate, "Hz")}`
+                : `edges faster than one sample at ${formatSi(sampleRate, "Hz")}`}
+            >
+              {samplingHintText}
+            </span>
+          )}
           {noise && <span className="inline-flex items-center rounded bg-fob-border/40 px-2 py-0.5 text-[10px] font-medium text-fob-text-dim">Noise: {formatSi(noise.peakToPeak, unit)} pp</span>}
         </ScopeMeasurementsBar>
       )}
