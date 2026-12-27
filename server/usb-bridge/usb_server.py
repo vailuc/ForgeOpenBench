@@ -294,9 +294,11 @@ _loop: Optional[asyncio.AbstractEventLoop] = None
 # ---------------------------------------------------------------------------
 # The capture threads produce frames much faster than the browser can paint or
 # the TCP socket can drain. For text (control) messages we keep only one in-flight
-# broadcast and drop new usb_data frames when back-pressured. For binary DSO frames
-# we now queue them all; dropping binary frames makes the waveform age creep behind
-# wall time.
+# broadcast and drop new usb_data frames when back-pressured. Binary DSO frames use
+# a latest-wins mailbox: a frame still waiting to ship is superseded by the next
+# one, because queueing them all makes the waveform age creep behind wall time —
+# the display ends up replaying the past instead of showing the probe. Drops are
+# counted; the stream timestamps let the frontend see the seams.
 _pending_text: Optional[CFuture[None]] = None
 
 
@@ -326,13 +328,59 @@ async def _broadcast(data: str) -> None:
     state.clients -= dead
 
 
+_binary_lock = threading.Lock()
+_binary_pending: Optional[bytes] = None
+_binary_scheduled = False
+_binary_dropped = 0
+_binary_drop_log_ts = 0.0
+
+
+def binary_drops() -> int:
+    """Binary frames superseded in the mailbox since startup (display-lane drops)."""
+    with _binary_lock:
+        return _binary_dropped
+
+
 def broadcast_binary_sync(data: bytes) -> None:
-    """Broadcast raw binary frame to all websocket clients.
-    Do not drop frames here; let the asyncio queue absorb any backpressure.
-    Dropping frames makes the waveform age creep behind wall time."""
+    """Broadcast a raw binary frame to all websocket clients, latest-wins.
+
+    A frame still waiting to ship is superseded by the next one and counted:
+    for a live display, freshness beats completeness. Completeness is what the
+    recording lane is for. The frame timestamps end-to-end let the frontend
+    detect and confess the seams this introduces.
+    """
+    global _binary_pending, _binary_scheduled, _binary_dropped, _binary_drop_log_ts
     if _loop is None or not state.clients:
         return
-    asyncio.run_coroutine_threadsafe(_broadcast_binary(data), _loop)
+    with _binary_lock:
+        if _binary_pending is not None:
+            _binary_dropped += 1
+            now = time.monotonic()
+            if now - _binary_drop_log_ts > 5.0:
+                _binary_drop_log_ts = now
+                log.warning(f"Display backpressure: superseding stale frames ({_binary_dropped} total)")
+        _binary_pending = data
+        if _binary_scheduled:
+            return
+        _binary_scheduled = True
+    asyncio.run_coroutine_threadsafe(_drain_binary(), _loop)
+
+
+async def _drain_binary() -> None:
+    global _binary_pending, _binary_scheduled
+    try:
+        while True:
+            with _binary_lock:
+                payload = _binary_pending
+                _binary_pending = None
+                if payload is None:
+                    _binary_scheduled = False
+                    return
+            await _broadcast_binary(payload)
+    except Exception as e:
+        log.error(f"Binary drain died: {e}")
+        with _binary_lock:
+            _binary_scheduled = False
 
 
 async def _broadcast_binary(data: bytes) -> None:
