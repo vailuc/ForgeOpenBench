@@ -433,11 +433,10 @@ def _hantek_setup(dev: usb.core.Device, cfg) -> bool:
     rate_code = HANTEK_SAMPLERATE_MAP[best_hz]
 
     # Map frontend vpp to Hantek code: code 1=±5V(10Vpp), 2=±2.5V(5Vpp), 5=±1V(2Vpp), 10=±500mV(1Vpp)
-    volt_codes = {10.0: 1, 5.0: 2, 2.0: 5, 1.0: 10}
     voltage_range = getattr(cfg, 'voltage_range', 2.0)
     voltage_range_ch2 = _ch2_range(cfg)
-    volt_code = volt_codes.get(voltage_range, 5)
-    volt_code_ch2 = volt_codes.get(voltage_range_ch2, 5)
+    volt_code = HANTEK_VOLT_RANGE[voltage_range]
+    volt_code_ch2 = HANTEK_VOLT_RANGE[voltage_range_ch2]
 
     # Ensure interface is claimed (idempotent if already claimed by handle_usb_connect)
     try:
@@ -1073,12 +1072,17 @@ async def handle_usb_disconnect(_ws: WebSocketServerProtocol, _req: dict) -> dic
 
 
 async def handle_usb_configure(_ws: WebSocketServerProtocol, req: dict) -> dict:
+    voltage_range = req.get("voltage_range", state.config.voltage_range)
+    voltage_range_ch2 = req.get("voltage_range_ch2")
+    for vpp in (voltage_range, voltage_range if voltage_range_ch2 is None else voltage_range_ch2):
+        if vpp not in HANTEK_VOLT_RANGE:
+            return {"type": "usb_error", "message": f"Unsupported voltage range: {vpp} Vpp. Use 10, 5, 2 or 1"}
     state.config.sample_rate_hz  = req.get("sample_rate_hz", state.config.sample_rate_hz)
     state.config.sample_width    = req.get("sample_width", state.config.sample_width)
     state.config.sigrok          = req.get("sigrok", state.config.sigrok)
     state.config.sigrok_driver   = req.get("sigrok_driver", state.config.sigrok_driver)
-    state.config.voltage_range = req.get("voltage_range", state.config.voltage_range)
-    state.config.voltage_range_ch2 = req.get("voltage_range_ch2")
+    state.config.voltage_range = voltage_range
+    state.config.voltage_range_ch2 = voltage_range_ch2
     state.config.test_signal     = req.get("test_signal", state.config.test_signal)
     req_mode = req.get("mode", state.config.mode)
     state.config.mode = req_mode

@@ -152,13 +152,14 @@ fn rate_code_for_hz(hz: u32) -> u8 {
 }
 
 // ── Hantek voltage code ────────────────────────────────────────────────
-fn volt_code_for_vpp(vpp: f64) -> u8 {
-    match vpp {
+fn volt_code_for_vpp(vpp: f64) -> Result<u8> {
+    Ok(match vpp {
         10.0 => 1,   // ±5V
         5.0  => 2,   // ±2.5V
+        2.0  => 5,   // ±1V
         1.0  => 10,  // ±500mV
-        _    => 5,   // ±1V (default, 2Vpp)
-    }
+        _    => bail!("Unsupported voltage range: {vpp} Vpp. Use 10, 5, 2 or 1"),
+    })
 }
 
 // ── Encode calibration frequency ────────────────────────────────────────
@@ -185,8 +186,8 @@ fn hantek_setup(
     test_freq_hz: u32,
 ) -> Result<()> {
     let rate_code = rate_code_for_hz(rate_hz);
-    let volt_code = volt_code_for_vpp(vpp);
-    let volt_code_ch2 = volt_code_for_vpp(vpp_ch2);
+    let volt_code = volt_code_for_vpp(vpp)?;
+    let volt_code_ch2 = volt_code_for_vpp(vpp_ch2)?;
 
     let cmd = |name: &str, req: u8, data: &[u8]| -> Result<()> {
         handle.write_control(0x40, req, 0, 0, data, Duration::from_secs(1))
