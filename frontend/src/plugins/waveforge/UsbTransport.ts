@@ -129,7 +129,7 @@ export class UsbTransport implements IUsbTransport {
 
     if (type === "usb_stopped") {
       this.stopHandlers.forEach(h => h());
-      return;
+      if (!msg.req_id) return; // a broadcast; otherwise it also answers stop()
     }
 
     const reqId = msg.req_id as string | undefined;
