@@ -19,10 +19,11 @@ import type { Measurements, VerticalState, HorizontalState, TriggerState, MathSt
 import { SAMPLE_RATES_DSO, VDIV_STEPS, SDIV_STEPS, MAX_RANGE_VPP, formatSDiv, vDivToVpp, inputRangeVpp, sDivToWindowMs } from "./scopeConstants";
 import { calcMeasurements, autoset } from "./waveformMath";
 import {
-  makeDrawTriggerLine, makeDrawPhosphor, makeDrawReference,
+  makeDrawTriggerLine, makeDrawGroundMarkers, makeDrawPhosphor, makeDrawReference,
   makeDrawCursors, makeDrawZoomBox, makeDrawFftPeaks, xyPaths,
 } from "./canvasOverlays";
 import { renderNow } from "./renderEngine";
+import { applyVoltScales, axisChannel, channelRange, setVerticalView, triggerScale, voltScales } from "./voltScales";
 import { handleAcquireMode, MAX_SCOPE_SAMPLES } from "./acquireModes";
 import { timeAxisValues, freqAxisValues, makeVoltAxisValues } from "./axisFormatters";
 import { DcTracker, triggerSamples } from "./coupling";
@@ -232,19 +233,17 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
 
   // Derived values for backend
   const vpp = vDivToVpp(ch1Vertical.vDiv);
-  // Both channels are drawn on CH1's V/div, offset by the trigger source's position
-  const yOffset = trigger.source === "ch2"
-    ? ch2Vertical.position * ch2Vertical.vDiv
-    : ch1Vertical.position * ch1Vertical.vDiv;
-  const yMin = yOffset - ch1Vertical.vDiv * 5;
-  const yMax = yOffset + ch1Vertical.vDiv * 5;
+  const axis = axisChannel(ch1Vertical, ch2Vertical);
+  const axisVpp = vDivToVpp((axis === "ch2" ? ch2Vertical : ch1Vertical).vDiv);
+  const shown1 = channelRange(ch1Vertical);
+  const shown2 = channelRange(ch2Vertical);
   // Use the widest range where V/div does not limit what is shown (FFT and XY scale
   // themselves), while AutoSet measures, and for AC coupling: it is done in software, so the
   // DC it hides still reaches the ADC. None of them should work on a clipped signal.
   const [autoRanging, setAutoRanging] = useState(false);
   const widestRange = autoRanging || viewMode !== "time";
-  const range1 = widestRange || ch1Vertical.coupling === "ac" ? MAX_RANGE_VPP : inputRangeVpp(yMin, yMax, ch1Vertical.probe);
-  const range2 = widestRange || ch2Vertical.coupling === "ac" ? MAX_RANGE_VPP : inputRangeVpp(yMin, yMax, ch2Vertical.probe);
+  const range1 = widestRange || ch1Vertical.coupling === "ac" ? MAX_RANGE_VPP : inputRangeVpp(shown1.min, shown1.max, ch1Vertical.probe);
+  const range2 = widestRange || ch2Vertical.coupling === "ac" ? MAX_RANGE_VPP : inputRangeVpp(shown2.min, shown2.max, ch2Vertical.probe);
   const wantedRangeRef = useRef({ ch1: range1, ch2: range2 });
   wantedRangeRef.current = { ch1: range1, ch2: range2 };
   // Ranges the hardware was last configured with; samples are scaled by these
@@ -372,6 +371,13 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
     const drawTriggerLine = makeDrawTriggerLine({
       getLevel: () => triggerRef.current.level,
       viewMode: mode,
+      getScale: () => triggerScale(triggerRef.current.source),
+    });
+    const drawGroundMarkers = makeDrawGroundMarkers({
+      getMarkers: () => [
+        ...(ch1VerticalRef.current.enabled ? [{ label: "1", color: "#F59E0B", scale: "y" }] : []),
+        ...(ch2VerticalRef.current.enabled ? [{ label: "2", color: "#60A5FA", scale: "y2" }] : []),
+      ],
     });
     const drawPhosphor = makeDrawPhosphor({
       tracesRef: phosphorTraces,
@@ -430,30 +436,24 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
         scales: { x: { time: false } },
         axes: [
           { stroke: "#666688", grid: { stroke: "#1A1A2E" }, values: timeAxisValues },
-          { stroke: "#666688", grid: { stroke: "#1A1A2E" }, label: vpp < 2 ? "mV" : "V", values: voltAxisValues },
+          { stroke: "#666688", grid: { stroke: "#1A1A2E" }, label: `${axis.toUpperCase()} ${axisVpp < 2 ? "mV" : "V"}`, values: makeVoltAxisValues(axisVpp) },
         ],
         series: [
           {},
           { stroke: "#F59E0B", width: 1.5, label: "CH1", show: ch1Vertical.enabled },
-          { stroke: "#60A5FA", width: 1.5, label: "CH2", show: ch2Vertical.enabled },
-          { stroke: "#4ADE80", width: 1.5, label: "MATH", show: math.enabled },
+          { stroke: "#60A5FA", width: 1.5, label: "CH2", show: ch2Vertical.enabled, scale: "y2" },
+          { stroke: "#4ADE80", width: 1.5, label: "MATH", show: math.enabled, scale: "ym" },
         ],
         cursor: { show: true, drag: { x: false, y: false } },
-        hooks: { drawClear: [drawReference, drawPhosphor], draw: [drawTriggerLine, drawCursors] },
+        hooks: { drawClear: [drawReference, drawPhosphor], draw: [drawTriggerLine, drawGroundMarkers, drawCursors] },
       };
     }
     plotRef.current = new uPlot(opts, [[], [], [], []], container);
     if (mode === "time") {
-      const posOffset = (triggerRef.current.source === "ch2"
-        ? ch2Vertical.position * ch2Vertical.vDiv
-        : ch1Vertical.position * ch1Vertical.vDiv);
-      const yRange = ch1Vertical.vDiv * 10;
-      const yMin = -yRange / 2 + posOffset;
-      const yMax = yRange / 2 + posOffset;
       const initXMax = windowMs / 1000;
       const initDelay = (horizontal.position / 100) * initXMax;
       plotRef.current.setScale('x', { min: initDelay, max: initXMax + initDelay });
-      plotRef.current.setScale('y', { min: yMin, max: yMax });
+      applyVoltScales(plotRef.current, ch1Vertical, ch2Vertical, math);
 
       // Overview plot
       if (overviewContainer) {
@@ -480,7 +480,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
         overviewPlotRef.current = new uPlot(oOpts, [[], [], [], []], overviewContainer);
       }
     }
-  }, [vpp, ch1Vertical.vDiv, ch2Vertical.vDiv, ch1Vertical.enabled, ch2Vertical.enabled, math.enabled, ch1Vertical.position, ch2Vertical.position, horizontal.position, horizontal.sDiv, viewMode]);
+  }, [vpp, ch1Vertical.vDiv, ch2Vertical.vDiv, ch1Vertical.enabled, ch2Vertical.enabled, math.enabled, ch1Vertical.position, ch2Vertical.position, math.sourceA, horizontal.position, horizontal.sDiv, viewMode]);
 
   useEffect(() => {
     const div = plotDivRef.current;
@@ -499,7 +499,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
     const getTriggerLineY = (): number | null => {
       const plot = plotRef.current;
       if (!plot || viewMode !== "time") return null;
-      const y = plot.valToPos(triggerRef.current.level, "y");
+      const y = plot.valToPos(triggerRef.current.level, triggerScale(triggerRef.current.source));
       if (y == null) return null;
       return y;
     };
@@ -586,13 +586,9 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
         const plot = plotRef.current;
         if (!plot) return;
         const { my } = mouseIn(plot, e);
-        const newLevel = plot.posToVal(my, "y");
-        const posOff = (triggerRef.current.source === "ch2"
-          ? ch2VerticalRef.current.position * ch2VerticalRef.current.vDiv
-          : ch1VerticalRef.current.position * ch1VerticalRef.current.vDiv);
-        const yRange = ch1VerticalRef.current.vDiv * 10;
-        const vmin = -yRange / 2 + posOff;
-        const vmax = yRange / 2 + posOff;
+        const scale = triggerScale(triggerRef.current.source);
+        const newLevel = plot.posToVal(my, scale);
+        const { min: vmin, max: vmax } = voltScales(ch1VerticalRef.current, ch2VerticalRef.current, mathRef.current)[scale];
         const clamped = Math.max(vmin, Math.min(vmax, newLevel));
         setTrigger(prev => ({ ...prev, level: clamped }));
         return;
@@ -634,7 +630,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
       const xShift = (dx / pw) * (panStartXMax - panStartXMin);
       const yShift = (dy / ph) * (panStartYMax - panStartYMin);
       plot.setScale('x', { min: panStartXMin - xShift, max: panStartXMax - xShift });
-      plot.setScale('y', { min: panStartYMin + yShift, max: panStartYMax + yShift });
+      setVerticalView(plot, panStartYMin + yShift, panStartYMax + yShift);
     };
     const onMouseUp = () => {
       isDraggingTriggerRef.current = false;
@@ -673,7 +669,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
       const nyMin = yMin + (yMax - yMin) * (1 - fy) - yRange * (1 - fy);
       const nyMax = nyMin + yRange;
       plot.setScale('x', { min: nxMin, max: nxMax });
-      plot.setScale('y', { min: nyMin, max: nyMax });
+      setVerticalView(plot, nyMin, nyMax);
     };
 
     div.addEventListener('mousedown', onMouseDown);
@@ -815,6 +811,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
         min: indexToSeconds(from, rate),
         max: indexToSeconds(to, rate),
       });
+      applyVoltScales(plot, ch1VerticalRef.current, ch2VerticalRef.current, mathRef.current);
     });
   }, []);
 

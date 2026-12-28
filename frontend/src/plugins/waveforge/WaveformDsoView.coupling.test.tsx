@@ -51,10 +51,12 @@ const transport = {
 const wait = (ms: number) => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)); });
 
 async function open(ch1: Partial<VerticalState>, trigger: Partial<TriggerState>) {
+  const channel = { enabled: true, vDiv: 1, position: 0, coupling: "dc", probe: 1, invert: false, bwLimit: false };
   sessionStorage.setItem("waveforge:scopeState", JSON.stringify({
     sampleRate: RATE,
     horizontal: { sDiv: 0.0002, position: 0, acquireMode: "normal", averageCount: 16, rollMode: false },
-    ch1Vertical: { enabled: true, vDiv: 1, position: 0, coupling: "dc", probe: 1, invert: false, bwLimit: false, ...ch1 },
+    ch1Vertical: { ...channel, ...ch1 },
+    ch2Vertical: channel,
     trigger: { source: "ch1", level: 0, slope: "rise", mode: "auto", coupling: "dc", holdoff: 0, ...trigger },
   }));
   await act(async () => { root.render(<WaveformDsoView transport={transport} isActive connected />); });

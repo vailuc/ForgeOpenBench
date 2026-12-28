@@ -120,6 +120,12 @@ describe("WaveformDsoView input range", () => {
     expect(ui.meas.ch2.vpp).toBeCloseTo(8, 1);
   });
 
+  it("sets each channel's range by its own V/div and position", async () => {
+    const scope = fakeScope(0.4);
+    await run(scope, { ch1Vertical: vertical({ vDiv: 1 }), ch2Vertical: vertical({ vDiv: 0.1, position: 2 }) });
+    expect(scope.last()).toMatchObject({ voltage_range: 10, voltage_range_ch2: 2 });
+  });
+
   it("reconfigures a running scope when V/div needs another range", async () => {
     const scope = fakeScope(0.4);
     await run(scope, { ch1Vertical: vertical({ vDiv: 1 }) });
