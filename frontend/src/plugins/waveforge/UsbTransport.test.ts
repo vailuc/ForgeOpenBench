@@ -138,6 +138,37 @@ describe("UsbTransport", () => {
     off();
   });
 
+  it("stop() returns when the bridge has answered", async () => {
+    // As usb_server.py does: a broadcast, then the reply
+    class FakeBridge {
+      static CONNECTING = 0;
+      static OPEN = 1;
+      readyState = 1;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      close() {}
+      send(raw: string) {
+        const { req_id } = JSON.parse(raw);
+        this.onmessage?.({ data: JSON.stringify({ type: "usb_stopped" }) });
+        this.onmessage?.({ data: JSON.stringify({ type: "usb_stopped", req_id }) });
+      }
+    }
+    vi.stubGlobal("WebSocket", FakeBridge);
+    vi.useFakeTimers();
+    try {
+      const transport = new UsbTransport();
+      const stopped = vi.fn();
+      transport.onStopped(stopped);
+      transport.connect();
+      const result = transport.stop().then(() => "answered", (e: Error) => e.message);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(await result).toBe("answered");
+      expect(stopped).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("sets supportsBinaryLa from usb_connected response", async () => {
     const transport = new UsbTransport();
     const OriginalWebSocket = globalThis.WebSocket;
