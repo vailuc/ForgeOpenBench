@@ -3,6 +3,7 @@ import type { TraceSnapshot, MathState, HorizontalState, TriggerState, VerticalS
 import { fftMagnitude } from "./fftEngine";
 import { MAX_PHOSPHOR_TRACES } from "./canvasOverlays";
 import { triggerSamples } from "./coupling";
+import { DEFAULT_AVG_S, movingAverage } from "./movingAverage";
 
 export interface RenderCtx {
   plotRef: { current: uPlot | null };
@@ -128,12 +129,18 @@ export function renderNow(
   // time mode
   const dt = 1 / (ctx.sampleRateRef.current || 4_000_000);
   const isPeak = ctx.horizontalRef.current.acquireMode === "peak";
+  const math = ctx.mathRef.current;
+  // Averaged before peak detect, which keeps only the extremes of each bin
+  let avg = math.enabled && math.op === "avg"
+    ? movingAverage(math.sourceA === "ch2" ? ch2 : ch1, (math.avgS ?? DEFAULT_AVG_S) / dt) : null;
   let r1 = ch1, r2 = ch2;
   if (isPeak && n > target) {
     // The buffer holds more than one window; show the latest one
     const first = Math.max(0, n - Math.ceil(ctx.windowMs / 1000 / dt));
     const step = Math.max(1, Math.floor((n - first) / target));
+    const full = avg;
     r1 = []; r2 = [];
+    if (full) avg = [];
     for (let i = first; i < n; i += step) {
       const end = Math.min(i + step, n);
       let min1 = ch1[i], max1 = ch1[i];
@@ -143,13 +150,14 @@ export function renderNow(
         if (ch2[j] < min2) min2 = ch2[j]; if (ch2[j] > max2) max2 = ch2[j];
       }
       r1.push(min1, max1); r2.push(min2, max2);
+      if (full && avg) avg.push(full[i], full[end - 1]);
     }
   }
   const rn = r1.length;
 
   const doMath = ctx.mathRef.current.enabled && ctx.mathRef.current.op !== "fft" && ctx.mathRef.current.op !== "xy";
-  const mathArr = new Array(rn).fill(0);
-  if (doMath) {
+  const mathArr = avg ?? new Array(rn).fill(0);
+  if (doMath && !avg) {
     const a = ctx.mathRef.current.sourceA === "ch2" ? r2 : r1;
     const b = ctx.mathRef.current.sourceB === "ch2" ? r2 : r1;
     for (let i = 0; i < rn; i++) {
