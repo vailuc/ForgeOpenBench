@@ -745,7 +745,9 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
   // 2M samples per channel — covers the visible window at any decimated rate.
   const rollStream1Ref = useRef(createTimeStream(2_000_000));
   const rollStream2Ref = useRef(createTimeStream(2_000_000));
+  // Rate of the samples in the buffers. The bridge decimates, so it can be lower than sampleRate.
   const lastChunkRateRef = useRef(0);
+  const bufferRate = () => lastChunkRateRef.current || sampleRateRef.current;
   const rollThrottleRef = useRef(0);
   const dropStrideRef = useRef(1);
   const dropPhaseRef = useRef(0);
@@ -955,7 +957,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
       plotRef, overviewPlotRef,
       // The running capture keeps the handler it started with, so read the current mode
       viewMode: viewModeOf(mathRef.current),
-      sampleRateRef, mathRef, phosphorEnabledRef,
+      sampleRateRef: lastChunkRateRef, mathRef, phosphorEnabledRef,
       horizontalRef, triggerRef,
       ch1VerticalRef, ch2VerticalRef, windowMs, triggerDc: triggerDc(),
       phosphorTracesRef: phosphorTraces, plotThrottleRef, forceTriggerRef,
@@ -974,7 +976,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
       windowMs,
       triggerRef,
       horizontalRef,
-      sampleRateRef,
+      sampleRateRef: lastChunkRateRef,
       plotThrottleRef,
       triggerArmedRef,
       lastTriggerAtRef,
@@ -1125,7 +1127,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
   };
   // Wait until the capture runs on the wanted ranges and one screen of samples is in (at most 3 s)
   const waitForScreen = async (onRange: () => boolean) => {
-    const screenful = () => Math.min(Math.ceil(sDivToWindowMs(horizontalRef.current.sDiv) / 1000 * sampleRateRef.current), 200_000);
+    const screenful = () => Math.min(Math.ceil(sDivToWindowMs(horizontalRef.current.sDiv) / 1000 * bufferRate()), 200_000);
     const deadline = performance.now() + 3000;
     do {
       await new Promise(resolve => setTimeout(resolve, 20));
@@ -1166,7 +1168,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
     await captureOnWidestRange();
     const measuredOn = activeRangeRef.current;
     setAutoRanging(false);
-    const result = autoset(ch1Buf.current, ch2Buf.current, sampleRate, VDIV_STEPS, SDIV_STEPS);
+    const result = autoset(ch1Buf.current, ch2Buf.current, bufferRate(), VDIV_STEPS, SDIV_STEPS);
     if (result) {
       autoSettingRef.current = true;
       // eslint-disable-next-line no-console
@@ -1238,7 +1240,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
     forceTriggerRef.current?.();
   };
   const handleSetTrigger50Percent = () => {
-    const buf = triggerSource(ch1Buf.current.length <= 10, sampleRate);
+    const buf = triggerSource(ch1Buf.current.length <= 10, bufferRate());
     if (buf.length < 10) return;
     let min = buf[0], max = buf[0];
     for (const v of buf) {

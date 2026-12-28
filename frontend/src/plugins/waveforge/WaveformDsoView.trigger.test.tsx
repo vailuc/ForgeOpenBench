@@ -103,3 +103,19 @@ it("keeps a full live trace on the trigger, also after s/div changes during the 
     }
   }
 });
+
+it.each([1, 4])("draws the time axis at the rate of the chunks, %i times lower than the scope's", async (factor) => {
+  await act(async () => { root.unmount(); });
+  sessionStorage.setItem("waveforge:scopeState", JSON.stringify({ sampleRate: RATE * factor, horizontal, trigger: { source: "ch1", level: 0.5, slope: "rise", mode: "auto", coupling: "dc", holdoff: 0 } }));
+  root = createRoot(container);
+  await act(async () => { root.render(<WaveformDsoView transport={transport} isActive connected />); });
+  await wait(150);
+  for (let c = 0; c < 3; c++) {
+    await wait(35); // longer than the 33 ms render throttle
+    await push(4000, i => [i % 1000 < 500 ? 128 : 228, 128]);
+  }
+  const [xs, ys] = plots.all[0].data;
+  const edges = Array.from(xs).filter((_, i) => i > 0 && (ys[i] > 1) !== (ys[i - 1] > 1));
+  expect(edges[1] - edges[0]).toBeCloseTo(0.0005, 6); // half a period of 1 kHz
+  expect(plots.all[0].x.max - plots.all[0].x.min).toBeCloseTo(0.002, 6); // 10 divisions
+});
