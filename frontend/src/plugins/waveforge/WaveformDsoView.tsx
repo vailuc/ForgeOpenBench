@@ -9,6 +9,7 @@ import { HorizontalPanel } from "./HorizontalPanel";
 import { TriggerPanel } from "./TriggerPanel";
 import { MathPanel } from "./MathPanel";
 import { MeasurementBar } from "./MeasurementBar";
+import { ScopeStatusBar } from "./ScopeStatusBar";
 import { createSeamDetector } from "./streamSeams";
 import { createTimeStream } from "./timeStream";
 import { bucketMinMax } from "./pixelBuckets";
@@ -22,7 +23,7 @@ import {
   makeDrawTriggerLine, makeDrawPhosphor, makeDrawReference,
   makeDrawCursors, makeDrawZoomBox, makeDrawFftPeaks, xyPaths,
 } from "./canvasOverlays";
-import { renderNow } from "./renderEngine";
+import { liveWindowMs, renderNow } from "./renderEngine";
 import { handleAcquireMode, MAX_SCOPE_SAMPLES } from "./acquireModes";
 import { timeAxisValues, freqAxisValues, makeVoltAxisValues } from "./axisFormatters";
 import { DcTracker, triggerSamples } from "./coupling";
@@ -1384,6 +1385,9 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
 
   const rateLabel = SAMPLE_RATES_DSO.find(r => r.hz === sampleRate)?.label ?? `${sampleRate / 1e6}MS/s`;
 
+  // Horizontal position as the plot applies it; the roll view ignores it
+  const delayS = horizontal.rollMode ? 0 : (horizontal.position / 100) * liveWindowMs(windowMs, false) / 1000;
+
   return (
     <div className="flex flex-col h-full bg-fob-surface text-fob-text font-mono text-xs select-none">
       {/* Acquire Toolbar */}
@@ -1428,6 +1432,15 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
           {viewMode === "time" && (
             <div ref={overviewDivRef} className="h-20 rounded border border-fob-border overflow-hidden bg-fob-surface shrink-0 min-w-0" />
           )}
+          <ScopeStatusBar
+            ch1={ch1Vertical}
+            ch2={ch2Vertical}
+            sDiv={horizontal.sDiv}
+            delayS={delayS}
+            sampleRateLabel={rateLabel}
+            trigger={trigger}
+            running={acquireMode !== "stopped" && acquireMode !== "single-held"}
+          />
         </div>
 
         {/* Right Control Panel */}
