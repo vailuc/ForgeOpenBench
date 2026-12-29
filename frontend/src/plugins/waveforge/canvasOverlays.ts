@@ -8,6 +8,7 @@ export const MAX_PHOSPHOR_TRACES = 8;
 export interface TriggerLineDeps {
   getLevel: () => number;
   viewMode: string;
+  getScale?: () => string;
 }
 export function makeDrawTriggerLine(deps: TriggerLineDeps): (u: uPlot) => void {
   return (u) => {
@@ -19,7 +20,7 @@ export function makeDrawTriggerLine(deps: TriggerLineDeps): (u: uPlot) => void {
     const plotLeft = u.bbox.left;
     const plotRight = plotLeft + u.bbox.width;
     // Use the plot's own scale so the line stays on its level after a zoom or pan.
-    const y = u.valToPos(level, "y", true);
+    const y = u.valToPos(level, deps.getScale?.() ?? "y", true);
     if (!(y >= plotTop && y <= plotTop + plotH)) return;
     ctx.save();
     ctx.strokeStyle = "#FF00FF";
@@ -33,6 +34,67 @@ export function makeDrawTriggerLine(deps: TriggerLineDeps): (u: uPlot) => void {
     ctx.fillStyle = "#FF00FF";
     ctx.font = "10px monospace";
     ctx.fillText(`${level.toFixed(2)}V`, plotRight - 45, y - 4);
+    ctx.restore();
+  };
+}
+
+// The FFT and XY plots have no scale of their own for CH2
+const ch2ScaleOf = (u: uPlot) => (u.scales.y2 ? "y2" : "y");
+
+/* ── Channel ground markers ─────────────────────────────────────────── */
+export interface GroundMarkersDeps {
+  getMarkers: () => { label: string; color: string; scale: string }[];
+}
+
+/** Where a 0 V tag goes: on its level, or at the edge of the plot that the level is beyond. */
+export function groundMarkerPlacement(y: number, top: number, bottom: number, half: number): { y: number; off: "above" | "below" | null } {
+  if (y < top + half) return { y: top + half, off: y < top ? "above" : null };
+  if (y > bottom - half) return { y: bottom - half, off: y > bottom ? "below" : null };
+  return { y, off: null };
+}
+
+/** A tag on the left edge at each channel's 0 V. Tags that would overlap go side by side. */
+export function makeDrawGroundMarkers(deps: GroundMarkersDeps): (u: uPlot) => void {
+  return (u) => {
+    const ctx = u.ctx;
+    const { left, top, height } = u.bbox;
+    const pr = globalThis.devicePixelRatio || 1; // the canvas is in device pixels
+    const width = 18 * pr, half = 7 * pr, point = 6 * pr;
+    const placed: { x: number; y: number }[] = [];
+    ctx.save();
+    ctx.font = `bold ${Math.round(11 * pr)}px monospace`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (const marker of deps.getMarkers()) {
+      const level = u.valToPos(0, marker.scale, true);
+      if (!Number.isFinite(level)) continue;
+      const { y, off } = groundMarkerPlacement(level, top, top + height, half);
+      let x = left;
+      while (placed.some(p => p.x === x && Math.abs(p.y - y) < 2 * half)) x += width + 2 * pr;
+      placed.push({ x, y });
+      const right = x + width;
+      ctx.fillStyle = marker.color;
+      ctx.beginPath();
+      if (off === null) {
+        ctx.moveTo(x, y - half);
+        ctx.lineTo(right - point, y - half);
+        ctx.lineTo(right, y);
+        ctx.lineTo(right - point, y + half);
+        ctx.lineTo(x, y + half);
+      } else {
+        // Points out of the plot, towards the level
+        const dir = off === "above" ? -1 : 1;
+        ctx.moveTo(x, y - dir * half);
+        ctx.lineTo(right, y - dir * half);
+        ctx.lineTo(right, y + dir * half / 2);
+        ctx.lineTo((x + right) / 2, y + dir * half);
+        ctx.lineTo(x, y + dir * half / 2);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = "#111111";
+      ctx.fillText(marker.label, (x + (off === null ? right - point : right)) / 2, y);
+    }
     ctx.restore();
   };
 }
@@ -91,9 +153,10 @@ export function makeDrawPhosphor(deps: PhosphorDeps): (u: uPlot) => void {
         ctx.strokeStyle = `rgba(30,60,140,${opacity})`;
         ctx.lineWidth = 1;
         first = true;
+        const ch2Scale = ch2ScaleOf(u);
         for (let i = 0; i < len; i += drawStep) {
           const x = xFor(i);
-          const y = u.valToPos(snap.ys2[i], "y", true);
+          const y = u.valToPos(snap.ys2[i], ch2Scale, true);
           if (x == null || y == null) continue;
           if (first) { ctx.moveTo(x, y); first = false; }
           else { ctx.lineTo(x, y); }
@@ -127,7 +190,7 @@ export function makeDrawPhosphor(deps: PhosphorDeps): (u: uPlot) => void {
         first = true;
         for (let i = 0; i < lockSnap.ys2.length; i++) {
           const x = xForLock(i);
-          const y = u.valToPos(lockSnap.ys2[i], "y", true);
+          const y = u.valToPos(lockSnap.ys2[i], ch2ScaleOf(u), true);
           if (x == null || y == null) continue;
           if (first) { ctx.moveTo(x, y); first = false; }
           else { ctx.lineTo(x, y); }
@@ -172,9 +235,10 @@ export function makeDrawReference(deps: ReferenceDeps): (u: uPlot) => void {
     ctx.strokeStyle = "rgba(96, 165, 250, 0.25)";
     ctx.lineWidth = 1;
     first = true;
+    const ch2Scale = ch2ScaleOf(u);
     for (let i = 0; i < len; i += drawStep) {
       const x = u.valToPos(snap.xs[i], "x", true);
-      const y = u.valToPos(snap.ys2[i], "y", true);
+      const y = u.valToPos(snap.ys2[i], ch2Scale, true);
       if (x == null || y == null) continue;
       if (first) { ctx.moveTo(x, y); first = false; }
       else { ctx.lineTo(x, y); }

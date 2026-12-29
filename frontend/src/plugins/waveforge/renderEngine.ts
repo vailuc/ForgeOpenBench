@@ -4,6 +4,7 @@ import { fftMagnitude } from "./fftEngine";
 import { MAX_PHOSPHOR_TRACES } from "./canvasOverlays";
 import { triggerSamples } from "./coupling";
 import { DEFAULT_AVG_S, movingAverage } from "./movingAverage";
+import { applyVoltScales } from "./voltScales";
 
 export interface RenderCtx {
   plotRef: { current: uPlot | null };
@@ -260,12 +261,6 @@ export function renderNow(
     ov.setData([xsOv, new Float64Array(r1.slice(fullStartIdx)), new Float64Array(r2.slice(fullStartIdx)), new Float64Array(mathArr.slice(fullStartIdx))]);
   }
   // Force scale during acquisition
-  const posOffset = (ctx.triggerRef.current.source === "ch2"
-    ? ctx.ch2VerticalRef.current.position * ctx.ch2VerticalRef.current.vDiv
-    : ctx.ch1VerticalRef.current.position * ctx.ch1VerticalRef.current.vDiv);
-  const yRange = ctx.ch1VerticalRef.current.vDiv * 10;
-  const yMin = -yRange / 2 + posOffset;
-  const yMax = yRange / 2 + posOffset;
   let dataMin: number;
   let dataMax: number;
   if (alignTrigger && triggerTime >= 0) {
@@ -279,7 +274,7 @@ export function renderNow(
   const range = dataMax - dataMin;
   const delay = (ctx.horizontalRef.current.position / 100) * range;
   plot.setScale('x', { min: dataMin + delay, max: dataMax + delay });
-  plot.setScale('y', { min: yMin, max: yMax });
+  applyVoltScales(plot, ctx.ch1VerticalRef.current, ctx.ch2VerticalRef.current, ctx.mathRef.current);
 
   // Render-rate diagnostics
   ctx.renderCountRef.current++;
