@@ -58,6 +58,16 @@ export function inputRangeVpp(yMin: number, yMax: number, probe: number): number
   return hwRangeFor(2 * Math.max(Math.abs(yMin), Math.abs(yMax)) / probe);
 }
 
+// A signed time with an SI prefix
+export function formatSeconds(s: number): string {
+  const a = Math.abs(s);
+  if (a === 0) return "0s";
+  if (a < 1e-6) return `${+(s * 1e9).toFixed(1)}ns`;
+  if (a < 1e-3) return `${+(s * 1e6).toFixed(2)}µs`;
+  if (a < 1) return `${+(s * 1e3).toFixed(2)}ms`;
+  return `${+s.toFixed(3)}s`;
+}
+
 // Map s/div to window duration in ms (10 divisions horizontally)
 export function sDivToWindowMs(sDiv: number): number {
   return sDiv * 10 * 1000; // 10 divisions * 1000 ms/s

@@ -59,6 +59,12 @@ function paddedRange(data: Float64Array): { min: number; max: number } {
   return { min: min - pad, max: max + pad };
 }
 
+// Time the main plot shows while capturing: long windows are cut so that the trace reacts quickly.
+// Roll mode gets an even smaller window so it feels like a streaming scope.
+export function liveWindowMs(windowMs: number, rollMode: boolean): number {
+  return Math.min(windowMs, rollMode ? 50 : 200);
+}
+
 export function renderNow(
   ctx: RenderCtx,
   ch1: number[],
@@ -178,12 +184,10 @@ export function renderNow(
   const sr = ctx.sampleRateRef.current || 4_000_000;
   const fullWindowSamples = Math.max(100, Math.ceil(ctx.windowMs / 1000 * sr));
   const rollMode = ctx.horizontalRef.current.rollMode;
-  // Live window: short slice for the main plot so the trace reacts quickly.
-  // Roll mode gets an even smaller window so it feels like a streaming scope.
-  const liveWindowMs = rollMode ? Math.min(ctx.windowMs, 50) : Math.min(ctx.windowMs, 200);
-  const liveWindowSamples = Math.max(100, Math.ceil(liveWindowMs / 1000 * sr));
+  const liveMs = liveWindowMs(ctx.windowMs, rollMode);
+  const liveWindowSamples = Math.max(100, Math.ceil(liveMs / 1000 * sr));
   if (liveWindowSamples < fullWindowSamples && Math.random() < 0.02) {
-    console.log(`[DSO] live window: ${liveWindowMs}ms / ${liveWindowSamples} samples, full: ${ctx.windowMs}ms / ${fullWindowSamples} samples, roll=${rollMode}`);
+    console.log(`[DSO] live window: ${liveMs}ms / ${liveWindowSamples} samples, full: ${ctx.windowMs}ms / ${fullWindowSamples} samples, roll=${rollMode}`);
   }
   const tIdx = rollMode ? -1 : findTriggerIndex(tSrc, ctx.triggerRef.current, ctx.sampleRateRef.current, liveWindowSamples);
   const alignTrigger = !rollMode && tIdx >= 0 && rn >= liveWindowSamples;
