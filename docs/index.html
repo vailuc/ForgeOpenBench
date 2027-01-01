@@ -88,6 +88,24 @@
   }
   .t-scanwrap { position: relative; flex: 1; display: flex; align-items: center; }
   .t-scanwrap input[type=range] { width: 100%; }
+  /* A/B markers — the visible endpoints of the replay window. they are
+     evidence furniture, not decoration: the season can be read whole, or
+     patrolled between two honest pins. */
+  .t-mark {
+    position: absolute; top: -5px; bottom: -5px; width: 1px; z-index: 2;
+    pointer-events: none; background: rgba(125,211,252,.62);
+    box-shadow: 0 0 6px rgba(125,211,252,.45);
+  }
+  .t-mark span {
+    position: absolute; top: -13px; left: 50%; transform: translateX(-50%);
+    font-size: 9px; line-height: 1; letter-spacing: .08em; color: var(--ice);
+    text-shadow: 0 0 5px rgba(125,211,252,.65);
+  }
+  .t-mark-b { background: rgba(245,192,78,.66); box-shadow: 0 0 6px rgba(245,192,78,.42); }
+  .t-mark-b span { color: var(--gold); text-shadow: 0 0 5px rgba(245,192,78,.6); }
+  .t-scanwrap.ab-idle .t-mark { opacity: .28; box-shadow: none; }
+  #t-ab.ab-on { color: var(--gold); border-color: rgba(245,192,78,.55); }
+  #t-ab.ab-off { color: var(--dimtext); }
   /* the scanner — a cylon eye riding the transport. ping-pong without end,
      happy to reverse at both ends. it is the reversible clock, the symmetry
      the rings are about to break. those who can read directions will notice. */
@@ -170,7 +188,8 @@
     <div class="t-row">
       <button class="tbtn" id="t-play">❚❚ pause</button>
       <button class="tbtn" id="t-reset">↺ seed</button>
-      <div class="t-scanwrap"><input type="range" id="t-slider" min="0" max="1000" value="0"><div class="t-scan" id="t-scan"></div></div>
+      <button class="tbtn ab-on" id="t-ab" title="A/B replay window">A·B</button>
+      <div class="t-scanwrap"><input type="range" id="t-slider" min="0" max="1000" value="0"><div class="t-mark t-mark-a" id="t-mark-a"><span>A</span></div><div class="t-mark t-mark-b" id="t-mark-b"><span>B</span></div><div class="t-scan" id="t-scan"></div></div>
       <select class="tsel" id="t-speed">
         <option value="0.5">½×</option>
         <option value="1" selected>1×</option>
@@ -186,6 +205,7 @@
 
   <footer>
     <span id="phrase">the tide is turning.</span>
+    <span id="feed-note">traffic —</span>
     <a href="https://github.com/vailuc/ForgeOpenBench">the bench is warm</a>
   </footer>
 </main>
@@ -229,6 +249,12 @@ const EVENTS = [
   { d: '2026-12-25', kind: 'milestone', label: 'the instruments learn to say when they cannot see' },
   { d: '2026-12-25', kind: 'fork', label: 'the first rider returns, bearing gifts of his own' },
   { d: '2026-12-25', kind: 'milestone', label: 'the first wave has crested, riders rejoice' },
+  { d: '2026-12-27', kind: 'milestone', label: 'the scope refuses ranges it does not own' },
+  { d: '2026-12-28', kind: 'milestone', label: 'the display stops replaying the past' },
+  { d: '2026-12-29', kind: 'milestone', label: 'the trace confesses its settings' },
+  { d: '2026-12-29', kind: 'milestone', label: 'a terminal bird leaves the bench in phosphor green' },
+  { d: '2027-01-01', kind: 'milestone', label: 'three threads join the main line' },
+  { d: '2027-01-01', kind: 'milestone', label: 'a draft witness is measured against copper' },
 ];
 const T0 = new Date('2026-09-21T00:00:00Z').getTime();
 const T1 = Date.now(); // the window ends at NOW, always — the machine is forever caught up to the present
@@ -237,16 +263,52 @@ const evT = s => new Date(s + 'T00:00:00Z').getTime();
 EVENTS.forEach(e => e.t = evT(e.d));
 
 /* ============ time machine state ============ */
-let tCur = T0, playing = true, speed = 1, lastWall = performance.now(), dir = 1;
 const SPAN = T1 - T0;
 const FULL_REPLAY_MS = 75000;
+/* A/B patrol window — operator-pinned. A opens the december campaign; B is
+   the present at page-load. the whole record remains reachable: seed releases
+   the window and returns to the beginning, while A·B toggles the patrol. */
+const AB_A = new Date('2026-12-01T00:00:00Z').getTime();
+const AB_B = T1;
+let tCur = AB_A, playing = true, speed = 1, lastWall = performance.now(), dir = 1, abOn = true;
 const slider = document.getElementById('t-slider');
 const tDate = document.getElementById('t-date');
 const tEvent = document.getElementById('t-event');
+const abBtn = document.getElementById('t-ab');
+const scanwrap = slider.parentElement;
+const markA = document.getElementById('t-mark-a');
+const markB = document.getElementById('t-mark-b');
+const markPct = t => Math.max(0, Math.min(100, ((t - T0) / SPAN) * 100));
+markA.style.left = markPct(AB_A) + '%';
+markB.style.left = markPct(AB_B) + '%';
+function syncAB() {
+  scanwrap.classList.toggle('ab-idle', !abOn);
+  abBtn.classList.toggle('ab-on', abOn);
+  abBtn.classList.toggle('ab-off', !abOn);
+  abBtn.title = `A/B replay ${abOn ? 'on' : 'off'} — A 2026-12-01, B ${new Date(AB_B).toISOString().slice(0, 10)}`;
+}
+function clampAB() {
+  if (abOn) tCur = Math.max(AB_A, Math.min(AB_B, tCur));
+}
 document.getElementById('t-play').onclick = e => { playing = !playing; e.target.textContent = playing ? '❚❚ pause' : '▶ play'; };
-document.getElementById('t-reset').onclick = () => { tCur = T0; dir = 1; };
+document.getElementById('t-reset').onclick = () => { abOn = false; syncAB(); tCur = T0; dir = 1; };
+abBtn.onclick = () => { abOn = !abOn; clampAB(); syncAB(); };
 document.getElementById('t-speed').onchange = e => speed = parseFloat(e.target.value);
-slider.oninput = () => { tCur = T0 + (slider.value / 1000) * SPAN; };
+slider.oninput = () => { tCur = T0 + (slider.value / 1000) * SPAN; clampAB(); };
+syncAB();
+
+/* freshness confession — the generated timestamp alone is not enough; say
+   how far the underlying public traffic record actually reaches. */
+const feedNote = document.getElementById('feed-note');
+if (typeof SKY_FEED !== 'undefined' && SKY_FEED.repos) {
+  let maxDay = '';
+  for (const d of Object.values(SKY_FEED.repos)) {
+    for (const day of (d.days || [])) if (day.d > maxDay) maxDay = day.d;
+  }
+  feedNote.textContent = maxDay ? `traffic through ${maxDay}` : 'traffic layer silent';
+} else {
+  feedNote.textContent = 'traffic layer silent';
+}
 function tickTime(wall) {
   const dt = Math.min(100, wall - lastWall); lastWall = wall;
   /* the replay ping-pongs without rest: forward through the season, and
@@ -259,9 +321,11 @@ function tickTime(wall) {
      for those who can read directions. the scanner patrols its ping-pong too:
      two reversible clocks, one irreversible machine. */
   if (playing) {
+    const lo = abOn ? AB_A : T0;
+    const hi = abOn ? AB_B : T1;
     tCur += dir * dt * speed * (SPAN / FULL_REPLAY_MS);
-    if (dir > 0 && tCur >= T1) { tCur = T1; dir = -1; }   // the eye does not dwell — it reverses
-    if (dir < 0 && tCur <= T0) { tCur = T0; dir = 1; }
+    if (dir > 0 && tCur >= hi) { tCur = hi; dir = -1; }   // the eye does not dwell — it reverses
+    if (dir < 0 && tCur <= lo) { tCur = lo; dir = 1; }
   }
   slider.value = Math.min(1000, Math.round(((tCur - T0) / SPAN) * 1000));
   slider.style.setProperty('--fill', (slider.value / 10) + '%');
@@ -376,6 +440,8 @@ const rimDots = EVENTS.filter(e => e.kind === 'star' || e.kind === 'fork').map((
 const BODIES = [
   // a small instrument leaves the bench and becomes its own center of gravity
   { id: 'first-planet', type: 'planet', d: '2026-12-25', r: 183, speed: 0.027, ph: 4.1, size: 3.0, col: '#818cf8', moons: [] },
+  // the terminal bird — the second outward instrument, born when the shell went public
+  { id: 'terminal-bird', type: 'planet', d: '2026-12-29', r: 196, speed: 0.022, ph: 1.7, size: 2.5, col: PAL.pine, moons: [] },
   // the method planet — born before the window, quiet the whole season, AWAKENED
   // christmas day. preborn bodies render dim-but-present from the start and ignite
   // when the replay crosses their day: the sky confesses the difference between
