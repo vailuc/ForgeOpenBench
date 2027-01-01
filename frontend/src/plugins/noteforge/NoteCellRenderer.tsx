@@ -2,10 +2,12 @@ import { useState, useRef } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeRaw from "rehype-raw";
+import rehypeSanitize from "rehype-sanitize";
 import type { NoteCell, LensCaptureCell, CodeCell } from "./noteCells";
 import { noteMarkdownComponents, remarkWikiLinks, remarkTags, buildNoteMarkdownComponents } from "./noteComponents";
 import type { AnnotationLayer, AnnotationItem, AnnotationToolType } from "../lensforge/types";
 import { defaultLayer } from "../lensforge/types";
+import { noteHtmlSanitizeSchema, noteUrlTransform, safeRasterImageDataUrl } from "./noteSecurity";
 
 const LAYER_COLORS = ["#ff6b00", "#60a5fa", "#86efac", "#f87171", "#c084fc", "#fbbf24"];
 
@@ -16,18 +18,25 @@ function Lightbox({
   src: string; onClose: () => void;
   layers?: AnnotationLayer[]; imgW?: number; imgH?: number; uid?: string;
 }) {
+  const safeSrc = safeRasterImageDataUrl(src);
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm"
       onClick={onClose}
     >
       <div className="relative" onClick={(e) => e.stopPropagation()}>
-        <img
-          src={src}
-          alt="capture"
-          className="max-h-[92vh] max-w-[92vw] rounded shadow-2xl ring-1 ring-fob-border block"
-        />
-        {layers && imgW && imgH && (
+        {safeSrc ? (
+          <img
+            src={safeSrc}
+            alt="capture"
+            className="max-h-[92vh] max-w-[92vw] rounded shadow-2xl ring-1 ring-fob-border block"
+          />
+        ) : (
+          <div className="rounded bg-fob-surface px-4 py-3 font-mono text-xs text-fob-red ring-1 ring-fob-border">
+            unsupported capture image — not a raster data URL
+          </div>
+        )}
+        {safeSrc && layers && imgW && imgH && (
           <AnnotationOverlay layers={layers} imgW={imgW} imgH={imgH} uid={uid} />
         )}
       </div>
@@ -181,6 +190,7 @@ function LensCaptureCellView({
 
   const visibleLayers = layers.map((l) => ({ ...l, visible: !hiddenLayers.has(l.id) }));
   const drawingActive = !!activeTool && !!onUpdateLayers;
+  const safeImageDataUrl = safeRasterImageDataUrl(cell.imageDataUrl);
 
   // Returns {layerId, base} where base is the layers array guaranteed to contain layerId.
   // Creates a new layer inline if none exist — avoiding the stale-closure bug where
@@ -260,21 +270,27 @@ function LensCaptureCellView({
         <div
           ref={imgContainerRef}
           className={`relative flex-1 bg-black min-w-0 ${drawingActive ? "cursor-crosshair" : "cursor-zoom-in"}`}
-          onClick={!drawingActive ? () => setLightbox(true) : undefined}
+          onClick={!drawingActive && safeImageDataUrl ? () => setLightbox(true) : undefined}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
         >
-          <img
-            src={cell.imageDataUrl}
-            alt={cell.alt}
-            className="w-full object-contain pointer-events-none"
-            style={{ maxHeight: "420px" }}
-            onLoad={(e) => {
-              const img = e.currentTarget;
-              setImgSize({ w: img.naturalWidth, h: img.naturalHeight });
-            }}
-          />
+          {safeImageDataUrl ? (
+            <img
+              src={safeImageDataUrl}
+              alt={cell.alt}
+              className="w-full object-contain pointer-events-none"
+              style={{ maxHeight: "420px" }}
+              onLoad={(e) => {
+                const img = e.currentTarget;
+                setImgSize({ w: img.naturalWidth, h: img.naturalHeight });
+              }}
+            />
+          ) : (
+            <div className="flex h-32 items-center justify-center font-mono text-xs text-fob-red">
+              unsupported capture image — not a raster data URL
+            </div>
+          )}
           {imgSize && (
             <AnnotationOverlay layers={visibleLayers} imgW={imgSize.w} imgH={imgSize.h} uid={cell.id} />
           )}
@@ -309,7 +325,7 @@ function LensCaptureCellView({
           {/* Meta (pane / label / filter) */}
           {cell.meta && (
             <div className="border-t border-fob-border pt-1.5">
-              <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]} components={noteMarkdownComponents}>
+              <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw, [rehypeSanitize, noteHtmlSanitizeSchema]]} urlTransform={noteUrlTransform} components={noteMarkdownComponents}>
                 {cell.meta}
               </ReactMarkdown>
             </div>
@@ -473,9 +489,9 @@ function LensCaptureCellView({
         </div>
       </div>
 
-      {lightbox && (
+      {lightbox && safeImageDataUrl && (
         <Lightbox
-          src={cell.imageDataUrl}
+          src={safeImageDataUrl}
           onClose={() => setLightbox(false)}
           layers={visibleLayers}
           imgW={imgSize?.w}
@@ -536,7 +552,7 @@ export function NoteCellRenderer({
         if (cell.type === "code") return <CodeCellView key={cell.id} cell={cell} />;
         return (
           <div key={cell.id} className="py-0.5">
-            <ReactMarkdown remarkPlugins={[remarkGfm, remarkWikiLinks, remarkTags]} rehypePlugins={[rehypeRaw]} components={mdComponents}>
+            <ReactMarkdown remarkPlugins={[remarkGfm, remarkWikiLinks, remarkTags]} rehypePlugins={[rehypeRaw, [rehypeSanitize, noteHtmlSanitizeSchema]]} urlTransform={noteUrlTransform} components={mdComponents}>
               {cell.markdown}
             </ReactMarkdown>
           </div>

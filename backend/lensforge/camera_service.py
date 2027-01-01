@@ -14,6 +14,7 @@ Slot lifecycle:
 from __future__ import annotations
 
 import logging
+import re
 import subprocess
 import threading
 import time
@@ -36,6 +37,36 @@ FILTER_CHAINS: dict[str, str] = {
 }
 
 DEFAULT_RESOLUTION = "640x480"
+DEVICE_RE = re.compile(r"/dev/video([0-9]{1,3})")
+RESOLUTION_RE = re.compile(r"([0-9]{1,5})x([0-9]{1,5})")
+MIN_VIDEO_DIMENSION = 16
+MAX_VIDEO_WIDTH = 7680
+MAX_VIDEO_HEIGHT = 4320
+
+
+def canonical_device(device: str) -> str:
+    """Return a canonical /dev/videoN path or reject the input.
+
+    The command line is built only from the integer parsed here, never from
+    the caller's original string.
+    """
+    match = DEVICE_RE.fullmatch(device)
+    if not match:
+        raise ValueError("Camera device must be a /dev/videoN node")
+    return f"/dev/video{int(match.group(1))}"
+
+
+def canonical_resolution(resolution: str) -> str:
+    """Return a canonical WIDTHxHEIGHT string within sane capture bounds."""
+    match = RESOLUTION_RE.fullmatch(resolution)
+    if not match:
+        raise ValueError("Resolution must be WIDTHxHEIGHT")
+    width, height = int(match.group(1)), int(match.group(2))
+    if width < MIN_VIDEO_DIMENSION or height < MIN_VIDEO_DIMENSION:
+        raise ValueError(f"Resolution must be at least {MIN_VIDEO_DIMENSION}x{MIN_VIDEO_DIMENSION}")
+    if width > MAX_VIDEO_WIDTH or height > MAX_VIDEO_HEIGHT:
+        raise ValueError(f"Resolution must not exceed {MAX_VIDEO_WIDTH}x{MAX_VIDEO_HEIGHT}")
+    return f"{width}x{height}"
 
 
 def _framerate_for_resolution(resolution: str) -> str:
@@ -118,13 +149,18 @@ class CameraSlot:
             return self._frame
 
     def start(self, device: str | None = None, filter_name: str = "orig", resolution: str = DEFAULT_RESOLUTION) -> None:
+        # Validate before disturbing any running capture: a bad request must
+        # not stop good evidence, and no caller-owned string reaches ffmpeg.
+        next_device = canonical_device(device) if device is not None else self._device
+        next_filter = filter_name if filter_name in VALID_FILTERS else "orig"
+        next_resolution = canonical_resolution(resolution)
+
         if self.is_running:
             self.stop()
 
-        if device:
-            self._device = device
-        self._filter = filter_name if filter_name in VALID_FILTERS else "orig"
-        self._resolution = resolution
+        self._device = next_device
+        self._filter = next_filter
+        self._resolution = next_resolution
 
         self._stop_flag.clear()
         with self._lock:

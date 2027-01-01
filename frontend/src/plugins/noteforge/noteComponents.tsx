@@ -6,6 +6,7 @@ import type { Plugin } from "unified";
 import type { Root, Text, Link } from "mdast";
 import { visit } from "unist-util-visit";
 import { formatSi } from "../pocketforge/types";
+import { safeRasterImageDataUrl } from "./noteSecurity";
 
 // ── Lightbox ──────────────────────────────────────────────────────────────────
 // Rendered via a portal to avoid nesting a fixed div inside a markdown <p>.
@@ -57,9 +58,10 @@ function resolveAssetUrl(src: string | undefined, projectName: string | undefine
 function NoteImage({ src, alt, projectName }: { src?: string; alt?: string; projectName?: string }) {
   const [lightbox, setLightbox] = useState(false);
   if (!src) return null;
-  if (src.startsWith("data:") && !src.startsWith("data:image/")) return null;
-  const resolved = resolveAssetUrl(src, projectName) ?? src;
-  const isBase64 = src.startsWith("data:image/");
+  const safeDataUrl = src.startsWith("data:") ? safeRasterImageDataUrl(src) : null;
+  if (src.startsWith("data:") && !safeDataUrl) return null;
+  const resolved = safeDataUrl ?? resolveAssetUrl(src, projectName) ?? src;
+  const isBase64 = safeDataUrl !== null;
   return (
     <>
       <span className="block my-3">
@@ -236,8 +238,9 @@ function NotePreBlock({ children }: { children?: React.ReactNode }) {
 }
 
 // ── Details / summary renderer ────────────────────────────────────────────────
-// With rehype-raw, <summary> children arrive as a React element with type="summary".
-// We extract its text content for the button label and render the rest as body.
+// NoteDetails receives summary as a component element, before that component
+// renders. We match its identity, extract its text for the button label, and
+// render the rest as body.
 function extractText(node: React.ReactNode): string {
   if (typeof node === "string") return node;
   if (typeof node === "number") return String(node);
@@ -248,13 +251,17 @@ function extractText(node: React.ReactNode): string {
   return "";
 }
 
+function NoteSummary({ children }: { children?: React.ReactNode }) {
+  return <>{children}</>;
+}
+
 function NoteDetails({ children }: { children?: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const kids = Array.isArray(children) ? children : [children];
   const summaryEl = kids.find((c) => {
     if (!c || typeof c !== "object") return false;
-    const el = c as React.ReactElement;
-    return el.type === "summary" || (typeof el.type === "string" && el.type === "summary");
+    const el = c as React.ReactElement<Record<string, unknown>>;
+    return el.type === NoteSummary;
   });
   const summaryText = summaryEl ? extractText(summaryEl) : "Details";
   const body = kids.filter((c) => c !== summaryEl);
@@ -383,7 +390,7 @@ export const noteMarkdownComponents: Components = {
   code: ({ className, children }) => <NoteCode className={className}>{children}</NoteCode>,
   pre: ({ children }) => <NotePreBlock>{children}</NotePreBlock>,
   details: ({ children }) => <NoteDetails>{children}</NoteDetails>,
-  summary: () => null,
+  summary: NoteSummary,
   h1: ({ children }) => <h1 className="mb-2 mt-4 text-lg font-bold text-fob-orange font-mono">{children}</h1>,
   h2: ({ children }) => <h2 className="mb-1.5 mt-3 text-base font-bold text-fob-text font-mono">{children}</h2>,
   h3: ({ children }) => <h3 className="mb-1 mt-2 text-sm font-bold text-fob-text-dim font-mono">{children}</h3>,
