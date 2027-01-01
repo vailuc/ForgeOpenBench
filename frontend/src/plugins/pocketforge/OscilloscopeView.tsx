@@ -17,9 +17,11 @@
  *
  * Units: time on the plot is in milliseconds, values in volts or amps.
  */
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type uPlot from "uplot";
-import { refineTriggerIndex } from "./pulseMetrics";
+import { analyzePulses, refineTriggerIndex } from "./pulseMetrics";
+import { PresenceFilter, assessPresence } from "./signalPresence";
+import { JitterInset } from "./JitterInset";
 import { ScopeMeasurementsBar } from "./ScopeMeasurements";
 import { ScopeSettingsPanel, ScopeToolbar } from "./ScopeControls";
 import { DsoCommand, MeterMode, dsoRangesForMode, formatSi, modeLabel, rangeOrLargest, unitForMode } from "./types";
@@ -73,9 +75,12 @@ export function OscilloscopeView({ isActive = false }: { bus?: PluginBus; isActi
   const sampleRate = meta?.samplingRate ?? (plan.samples / (windowMs / 1000) || 1);
 
   const plotRef = useRef<uPlot | null>(null);
+  // Floating-input null control for the direct-draw playback: the presence
+  // effect below mutates it; the animation loop reads it once per frame.
+  const [nullCtl] = useState(() => ({ masked: false, mean: 0 }));
   const { drawPhosphor } = useRollPlayback({
     plotRef, ring, running, continuous, displayMode: settings.displayMode, windowMs, sampleRate,
-    samplesPerSweep: plan.samples, crawlDurationMs: settings.crawlDurationMs, values,
+    samplesPerSweep: plan.samples, crawlDurationMs: settings.crawlDurationMs, values, nullCtl,
   });
 
   // ---- Time axis: t = 0 on the trigger point of a triggered one-shot capture ----
@@ -127,10 +132,44 @@ export function OscilloscopeView({ isActive = false }: { bus?: PluginBus; isActi
   };
   const toolsActive = rel !== null || gateActive || snrActive;
 
+  // ---- Signal presence: logic mode's "No signal" ported to the DSO lane ----
+  // Noise-only input confesses in the measurements bar and, with NULL on,
+  // renders flat at its own mean instead of floating noise. The assessment
+  // runs on the raw display frame so it is independent of REL/GATE/SNR and
+  // of the render pipeline; masking never touches capture or export data.
+  const [autoNull, setAutoNull] = useState(false);
+  // RAW inset: the untransformed input witness, user-controlled and on by
+  // default (chef's design — "we see the raw tips"). When NULL flattening
+  // engages, the inset appears regardless of the toggle: hiding data without
+  // witness is the original sin this rework exists to answer.
+  const [rawActive, setRawActive] = useState(true);
+  const [presenceFilter] = useState(() => new PresenceFilter());
+  const assessment = useMemo(() => {
+    if (displayValues.length < 2) return null;
+    return assessPresence(displayValues, {
+      rangeMax: Number.isFinite(rangeLimit) ? rangeLimit : undefined,
+      frequencyHz: analyzePulses(displayValues, sampleRate).frequency,
+      calibratedNoisePp: noise?.peakToPeak,
+    });
+  }, [displayValues, rangeLimit, sampleRate, noise]);
+  const [nulling, setNulling] = useState(false);
+  useEffect(() => {
+    const isNulling = assessment !== null && presenceFilter.update(assessment.present);
+    setNulling(isNulling);
+    nullCtl.masked = isNulling && autoNull;
+    nullCtl.mean = displayValues.length > 0 ? mean(displayValues) : 0;
+  }, [assessment, presenceFilter, autoNull, displayValues, nullCtl]);
+  const flatValues = useMemo(() => {
+    if (!nulling || !autoNull || displayValues.length === 0) return null;
+    const m = mean(displayValues);
+    return displayValues.map(() => m);
+  }, [nulling, autoNull, displayValues]);
+
   // ---- What the plot shows (roll/sweep/Draw animate the plot directly) ----
   const blankPlot = running && (continuous || settings.crawlDurationMs > 0);
   const plotXs = blankPlot ? EMPTY : running ? displayXs : xs;
-  const plotYs = blankPlot ? EMPTY : running || toolsActive ? processed : values;
+  const rawPlotYs = blankPlot ? EMPTY : running || toolsActive ? processed : values;
+  const plotYs = flatValues ?? rawPlotYs;
 
   // Fixed Y window: ±(selected range), widened if the device auto-ranged higher.
   const metaRangeMax = meta && isVoltageMode(meta.mode) === isVoltage ? rangeTable.find((r) => r.value === meta.range)?.max : undefined;
@@ -158,9 +197,12 @@ export function OscilloscopeView({ isActive = false }: { bus?: PluginBus; isActi
   });
   // One-shot: the capture on screen, gated to A–B with cursors on.
   // Continuous: the last complete capture, never across the join of two.
+  // Measurements ALWAYS run on the un-flattened samples (Seb's falsification,
+  // PR40 review: the nulled trace read Vpp=0 on a real 150mV dip). NULL is a
+  // display transform only; the measurement path never sees it.
   const measured = useScopeMeasurements(
     continuous ? EMPTY : plotXs.length ? plotXs : xs,
-    continuous ? capture.lastCapture : plotYs.length ? plotYs : values,
+    continuous ? capture.lastCapture : rawPlotYs.length ? rawPlotYs : values,
     sampleRate,
     continuous ? null : markers.cursors,
   );
@@ -212,6 +254,9 @@ export function OscilloscopeView({ isActive = false }: { bus?: PluginBus; isActi
           yRange={yRange}
           plugins={markers.plugins}
         />
+        {(rawActive || flatValues !== null) && displayValues.length > 1 && (
+          <JitterInset xs={displayXs} ys={displayValues} unit={unit} />
+        )}
         {running && values.length === 0 && (
           <div className="absolute inset-0 flex items-center justify-center bg-fob-bg/80 text-fob-text-dim text-sm pointer-events-none">
             {triggered
@@ -223,6 +268,17 @@ export function OscilloscopeView({ isActive = false }: { bus?: PluginBus; isActi
 
       {values.length > 0 && (
         <ScopeMeasurementsBar m={measured} unit={unit} sampleRate={sampleRate}>
+          {assessment && (
+            <span
+              className="inline-flex items-center gap-1.5 rounded bg-fob-border/40 px-2 py-0.5 text-[10px] font-medium text-fob-text-dim"
+              title="Input witness — always on, never a verdict. The raw input span, and whether the frame reads as signal or as floating-input noise. Measurements always use the raw samples; NULL only affects the display."
+            >
+              <span className={`inline-block h-1.5 w-1.5 rounded-full ${nulling ? "bg-fob-orange" : "bg-fob-green"}`} />
+              {nulling
+                ? `input floating? ${formatSi(assessment.span, unit)}pp${autoNull ? " — nulled" : ""}`
+                : `input ${formatSi(assessment.span, unit)}pp`}
+            </span>
+          )}
           {isClipping && <span className="inline-flex items-center rounded bg-fob-red/60 px-2 py-0.5 text-[10px] font-medium text-fob-red">Clipping</span>}
           {noise && <span className="inline-flex items-center rounded bg-fob-border/40 px-2 py-0.5 text-[10px] font-medium text-fob-text-dim">Noise: {formatSi(noise.peakToPeak, unit)} pp</span>}
         </ScopeMeasurementsBar>
@@ -242,7 +298,11 @@ export function OscilloscopeView({ isActive = false }: { bus?: PluginBus; isActi
         cursorsOn={settings.cursorsOn} onToggleCursors={markers.toggleCursors}
         noise={{
           relActive: rel !== null, gateActive, snrActive, calibrated: noise !== null,
+          autoNullActive: autoNull,
+          rawActive,
           toggleRel, toggleGate: () => setGateActive((g) => !g), toggleSnr: () => setSnrActive((v) => !v),
+          toggleAutoNull: () => setAutoNull((v) => !v),
+          toggleRaw: () => setRawActive((v) => !v),
         }}
         onSave={save} onCsv={exportCsv} onJson={exportJson}
       />
