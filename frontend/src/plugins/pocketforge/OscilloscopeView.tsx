@@ -21,12 +21,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type uPlot from "uplot";
 import { analyzePulses, refineTriggerIndex } from "./pulseMetrics";
 import { PresenceFilter, assessPresence } from "./signalPresence";
+import { FrameStateInset } from "./FrameStateInset";
 import { JitterInset } from "./JitterInset";
 import { ScopeMeasurementsBar } from "./ScopeMeasurements";
 import { ScopeSettingsPanel, ScopeToolbar } from "./ScopeControls";
 import { DsoCommand, MeterMode, dsoRangesForMode, formatSi, modeLabel, rangeOrLargest, unitForMode } from "./types";
 import { usePokitModel } from "./pokitModel";
-import { assessSampling } from "./samplingValidity";
+import { assessCaptureEvidence } from "./samplingValidity";
 import { CAPTURES_VISIBLE, isTriggered, planDsoCapture, useDsoCapture } from "./useDsoCapture";
 import { TRIGGER_POS_MAX, useDsoSettings } from "./useDsoSettings";
 import { SampleRing, useRollPlayback } from "./useRollPlayback";
@@ -203,30 +204,25 @@ export function OscilloscopeView({ isActive = false }: { bus?: PluginBus; isActi
   // Measurements ALWAYS run on the un-flattened samples (Seb's falsification,
   // PR40 review: the nulled trace read Vpp=0 on a real 150mV dip). NULL is a
   // display transform only; the measurement path never sees it.
+  const measurementXs = continuous ? EMPTY : plotXs.length ? plotXs : xs;
+  const measurementYs = continuous ? capture.lastCapture : rawPlotYs.length ? rawPlotYs : values;
   const measured = useScopeMeasurements(
-    continuous ? EMPTY : plotXs.length ? plotXs : xs,
-    continuous ? capture.lastCapture : rawPlotYs.length ? rawPlotYs : values,
+    measurementXs,
+    measurementYs,
     sampleRate,
     continuous ? null : markers.cursors,
   );
 
-  // The undersampling confession (validity layer): when the measured signal
-  // outruns what this capture rate can render, the instrument says so. The
-  // trace itself is never touched — the confession rides alongside it.
-  const samplingVerdict = useMemo(
-    () => assessSampling(measured.pulse.frequency, sampleRate, {
-      edgesAtLimit: measured.pulse.riseAtLimit || measured.pulse.fallAtLimit,
-    }),
-    [measured.pulse.frequency, measured.pulse.riseAtLimit, measured.pulse.fallAtLimit, sampleRate],
+  // Sampling validity is a field of independent evidence channels, not one
+  // oracle verdict: frame-state structure, frequency lock, edge limits, and
+  // the fixed-rate alias comb all remain visible separately.
+  const samplingEvidence = useMemo(
+    () => assessCaptureEvidence(measurementYs, sampleRate, measured.pulse, { inputPresent: assessment?.present }),
+    [measurementYs, measured.pulse, sampleRate, assessment?.present],
   );
-  // In continuous mode the module's hint prescribes one-shot — the right remedy,
-  // since one-shot runs far faster than the BLE stream. In one-shot there is no
-  // faster lane to point at, so the confession stands without a prescription.
-  const samplingHintText = samplingVerdict.hint === null ? null
-    : continuous ? samplingVerdict.hint
-    : samplingVerdict.severity === "unfaithful"
-      ? "Undersampled — trace is not the real shape"
-      : "Shape approximate at this rate";
+  const aliasLaneTitle = samplingEvidence.aliasLanes.length
+    ? `At ${formatSi(sampleRate, "Hz")}, the frequency estimate is consistent with these in-band lanes:\n${samplingEvidence.aliasLanes.slice(0, 8).map((lane) => `• ${formatSi(lane.frequencyHz, "Hz")} (${lane.family} ${lane.order})`).join("\n")}${samplingEvidence.aliasLanes.length > 8 ? `\n• … ${samplingEvidence.aliasLanes.length - 8} more` : ""}`
+    : "";
 
   // ---- Save / export ----
   const payload = () => ({
@@ -278,6 +274,9 @@ export function OscilloscopeView({ isActive = false }: { bus?: PluginBus; isActi
         {(rawActive || flatValues !== null) && displayValues.length > 1 && (
           <JitterInset xs={displayXs} ys={displayValues} unit={unit} />
         )}
+        {measurementYs.length > 1 && (
+          <FrameStateInset analysis={samplingEvidence.frameStates} aliasLanes={samplingEvidence.aliasLanes} />
+        )}
         {running && values.length === 0 && (
           <div className="absolute inset-0 flex items-center justify-center bg-fob-bg/80 text-fob-text-dim text-sm pointer-events-none">
             {triggered
@@ -301,16 +300,32 @@ export function OscilloscopeView({ isActive = false }: { bus?: PluginBus; isActi
             </span>
           )}
           {isClipping && <span className="inline-flex items-center rounded bg-fob-red/60 px-2 py-0.5 text-[10px] font-medium text-fob-red">Clipping</span>}
-          {samplingHintText && (
+          {samplingEvidence.shapeHint && (
             <span
               className={`inline-flex items-center rounded px-2 py-0.5 text-[10px] font-medium ${
-                samplingVerdict.severity === "unfaithful" ? "bg-fob-red/40 text-fob-red" : "bg-fob-orange/30 text-fob-orange"
+                samplingEvidence.shapeSeverity === "unfaithful" ? "bg-fob-red/40 text-fob-red" : "bg-fob-orange/30 text-fob-orange"
               }`}
-              title={Number.isFinite(samplingVerdict.samplesPerPeriod)
-                ? `${samplingVerdict.samplesPerPeriod.toFixed(1)} samples per period at ${formatSi(sampleRate, "Hz")}`
-                : `edges faster than one sample at ${formatSi(sampleRate, "Hz")}`}
+              title={Number.isFinite(samplingEvidence.samplesPerPeriod)
+                ? `${samplingEvidence.samplesPerPeriod.toFixed(1)} samples per period at ${formatSi(sampleRate, "Hz")} (${samplingEvidence.frequencySource} frequency evidence)`
+                : `no frequency lock; frame-state hold/transition evidence at ${formatSi(sampleRate, "Hz")}`}
             >
-              {samplingHintText}
+              {samplingEvidence.shapeHint}
+            </span>
+          )}
+          {samplingEvidence.edgeLimited && (
+            <span
+              className="inline-flex items-center rounded bg-fob-border/40 px-2 py-0.5 text-[10px] font-medium text-fob-text-dim"
+              title="At least one edge completes inside one sample interval. Frequency and hold structure can still be valid, but rise/fall time is an upper bound rather than a measurement."
+            >
+              edges faster than rate
+            </span>
+          )}
+          {samplingEvidence.frequencyIdentity === "ambiguous" && (
+            <span
+              className="inline-flex items-center rounded bg-fob-blue/20 px-2 py-0.5 text-[10px] font-medium text-fob-blue"
+              title={aliasLaneTitle}
+            >
+              frequency ambiguous — {samplingEvidence.aliasLanes.length} lanes
             </span>
           )}
           {noise && <span className="inline-flex items-center rounded bg-fob-border/40 px-2 py-0.5 text-[10px] font-medium text-fob-text-dim">Noise: {formatSi(noise.peakToPeak, unit)} pp</span>}
