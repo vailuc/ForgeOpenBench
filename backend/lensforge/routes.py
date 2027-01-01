@@ -88,7 +88,10 @@ async def start_slot(slot: int, payload: SlotStartPayload):
     if payload.filter not in VALID_FILTERS:
         raise HTTPException(status_code=400, detail=f"Invalid filter. Choose from {VALID_FILTERS}")
     s = lens_camera_service.slot(slot)
-    s.start(device=payload.device, filter_name=payload.filter, resolution=payload.resolution)
+    try:
+        s.start(device=payload.device, filter_name=payload.filter, resolution=payload.resolution)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"ok": True, "slot": slot, "status": s.status}
 
 
