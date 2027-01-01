@@ -47,6 +47,10 @@ interface PlaybackOptions {
   crawlDurationMs: number;
   /** The one-shot capture being revealed. */
   values: readonly number[];
+  /** Floating-input nulling control, mutated by the view's presence effect.
+   *  When masked, the playback draws a flat line at mean instead of the ring's
+   *  noise. Presentation-only — the ring itself is never altered. */
+  nullCtl?: { masked: boolean; mean: number };
 }
 
 /** How far behind live the playback runs, so it rarely runs dry. */
@@ -96,11 +100,16 @@ export function useRollPlayback(o: PlaybackOptions): { drawPhosphor: (u: uPlot) 
       readHead = Math.max(0, Math.min(total - 1, readHead + (frameMs * sr / 1000) * playbackSpeed(total - readHead, sr)));
       const head = Math.floor(readHead);
 
+      const ctl = live.current.nullCtl;
+      const masked = ctl?.masked === true;
+      const flat = ctl?.mean ?? 0;
+      const yv = (idx: number) => (masked ? flat : ring.at(idx));
+
       if (displayMode === "roll") {
         const start = Math.max(0, head - cap);
         const n = head - start;
         if (n > 0) {
-          plot.setData(series(n, (i) => (start + i) * dt, (i) => ring.at(start + i)), false);
+          plot.setData(series(n, (i) => (start + i) * dt, (i) => yv(start + i)), false);
           plot.setScale("x", { min: Math.max(0, head * dt - windowMs), max: head * dt });
         }
         return;
@@ -109,11 +118,11 @@ export function useRollPlayback(o: PlaybackOptions): { drawPhosphor: (u: uPlot) 
       const sweep = Math.floor(head / cap);
       const start = sweep * cap;
       const n = Math.min(head - start, cap, total - start);
-      if (n > 0) plot.setData(series(n, (i) => i * dt, (i) => ring.at(start + i)), false);
+      if (n > 0) plot.setData(series(n, (i) => i * dt, (i) => yv(start + i)), false);
       plot.setScale("x", { min: 0, max: windowMs });
       if (sweep > lastSweep) {
         const prevStart = lastSweep * cap;
-        const trace = Float64Array.from({ length: Math.min(cap, total - prevStart) }, (_, i) => ring.at(prevStart + i));
+        const trace = Float64Array.from({ length: Math.min(cap, total - prevStart) }, (_, i) => yv(prevStart + i));
         sweepHistory.current = [{ trace, dt }, ...sweepHistory.current].slice(0, PHOSPHOR_TRACES);
         lastSweep = sweep;
       }
