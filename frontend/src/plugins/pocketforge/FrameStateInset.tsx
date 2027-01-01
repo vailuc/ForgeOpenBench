@@ -10,7 +10,7 @@
 import { useMemo } from "react";
 import { POKIT_PRO_ANALOG_BANDWIDTH_HZ, type AliasLane } from "./samplingValidity";
 import {
-  compressFrameStates,
+  compressFrameStatePlanes,
   type FrameState,
   type WaveformFrameAnalysis,
 } from "./waveformFrameStates";
@@ -33,20 +33,20 @@ export function FrameStateInset({ analysis, aliasLanes = [], bandwidthHz = POKIT
   rowHeight?: number;
 }) {
   const compressed = useMemo(
-    () => compressFrameStates(analysis.states, columns),
+    () => compressFrameStatePlanes(analysis.states, columns),
     [analysis.states, columns],
   );
-  if (!compressed.length) return null;
+  if (!compressed.highHold.length) return null;
 
   const labelWidth = 15;
   const rasterWidth = width - labelWidth - 3;
   const rasterHeight = ROWS.length * rowHeight;
   const aliasHeight = aliasLanes.length ? 13 : 0;
   const svgHeight = rasterHeight + aliasHeight;
-  const cellWidth = rasterWidth / compressed.length;
+  const cellWidth = rasterWidth / columns;
   const stats = analysis.stats;
   const title = [
-    `frame-state evidence — time compressed to ${compressed.length} columns`,
+    `frame-state evidence — time compressed to ${columns} columns`,
     `stable holds ${(stats.stableHoldFraction * 100).toFixed(1)}%`,
     `transitions ${(stats.transitionFraction * 100).toFixed(1)}%`,
     `unresolved ${(stats.unresolvedFraction * 100).toFixed(1)}%`,
@@ -83,20 +83,21 @@ export function FrameStateInset({ analysis, aliasLanes = [], bandwidthHz = POKIT
             />
           </g>
         ))}
-        {compressed.map((state, column) => {
-          const rowIndex = ROWS.findIndex((row) => row.state === state);
-          if (rowIndex < 0) return null;
-          return (
+        {ROWS.map((row, rowIndex) => {
+          const key = row.state === "high-hold" ? "highHold"
+            : row.state === "low-hold" ? "lowHold"
+              : row.state as "rising" | "falling" | "unresolved" | "quiet";
+          return Array.from(compressed[key]).map((bit, column) => bit ? (
             <rect
-              key={column}
+              key={`${row.state}-${column}`}
               x={labelWidth + column * cellWidth}
               y={rowIndex * rowHeight + 0.5}
               width={Math.max(0.75, cellWidth + 0.05)}
               height={rowHeight - 1}
-              fill={ROWS[rowIndex].color}
-              opacity={state === "quiet" ? 0.35 : 0.88}
+              fill={row.color}
+              opacity={row.state === "quiet" ? 0.35 : 0.88}
             />
-          );
+          ) : null);
         })}
         {aliasLanes.length > 0 && (
           <g>

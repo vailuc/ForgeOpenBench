@@ -107,6 +107,15 @@ function quietAnalysis(n: number, base = NaN, top = NaN, amplitude = 0): Wavefor
   };
 }
 
+const PLANE_KEY: Record<FrameState, keyof FrameStatePlanes> = {
+  "high-hold": "highHold",
+  "low-hold": "lowHold",
+  rising: "rising",
+  falling: "falling",
+  unresolved: "unresolved",
+  quiet: "quiet",
+};
+
 function makePlanes(states: FrameState[]): FrameStatePlanes {
   const planes: FrameStatePlanes = {
     highHold: new Uint8Array(states.length),
@@ -116,15 +125,7 @@ function makePlanes(states: FrameState[]): FrameStatePlanes {
     unresolved: new Uint8Array(states.length),
     quiet: new Uint8Array(states.length),
   };
-  const key: Record<FrameState, keyof FrameStatePlanes> = {
-    "high-hold": "highHold",
-    "low-hold": "lowHold",
-    rising: "rising",
-    falling: "falling",
-    unresolved: "unresolved",
-    quiet: "quiet",
-  };
-  states.forEach((state, i) => { planes[key[state]][i] = 1; });
+  states.forEach((state, i) => { planes[PLANE_KEY[state]][i] = 1; });
   return planes;
 }
 
@@ -254,36 +255,29 @@ export function analyzeFrameStates(samples: ArrayLike<number>): WaveformFrameAna
   return { states, confidence, planes, base, top, amplitude, stats };
 }
 
-const COMPRESS_WEIGHT: Record<FrameState, number> = {
-  "high-hold": 1,
-  "low-hold": 1,
-  rising: 1.6,
-  falling: 1.6,
-  unresolved: 1.3,
-  quiet: 0.7,
-};
-
-/** Majority/priority-compress the frame stream to a bounded raster width. */
-export function compressFrameStates(states: readonly FrameState[], width: number): FrameState[] {
+/**
+ * Row-wise OR compression for the evidence raster. A compressed time column
+ * may contain several sequential states; each flagger row keeps its own bit
+ * instead of competing in a winner-take-all majority vote. This preserves
+ * sparse edges as visible transitions while the exact per-sample states remain
+ * available underneath.
+ */
+export function compressFrameStatePlanes(states: readonly FrameState[], width: number): FrameStatePlanes {
+  const planes: FrameStatePlanes = {
+    highHold: new Uint8Array(Math.max(0, width)),
+    lowHold: new Uint8Array(Math.max(0, width)),
+    rising: new Uint8Array(Math.max(0, width)),
+    falling: new Uint8Array(Math.max(0, width)),
+    unresolved: new Uint8Array(Math.max(0, width)),
+    quiet: new Uint8Array(Math.max(0, width)),
+  };
   const n = states.length;
-  if (n === 0 || width <= 0) return [];
-  const out: FrameState[] = [];
+  if (n === 0 || width <= 0) return planes;
   for (let column = 0; column < width; column++) {
     const start = Math.floor((column * n) / width);
     let end = Math.floor(((column + 1) * n) / width);
     if (end <= start) end = Math.min(n, start + 1);
-    let best: FrameState = "quiet";
-    let bestScore = -1;
-    for (const state of FRAME_STATES) {
-      let count = 0;
-      for (let i = start; i < end; i++) if (states[i] === state) count++;
-      const score = count * COMPRESS_WEIGHT[state];
-      if (score > bestScore) {
-        best = state;
-        bestScore = score;
-      }
-    }
-    out.push(best);
+    for (let i = start; i < end; i++) planes[PLANE_KEY[states[i]]][column] = 1;
   }
-  return out;
+  return planes;
 }

@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { analyzePulses } from "../pulseMetrics";
 import { aliasComb, assessCaptureEvidence } from "../samplingValidity";
-import { compressFrameStates } from "../waveformFrameStates";
+import { compressFrameStatePlanes } from "../waveformFrameStates";
 import cont1k from "./fixtures/bench-frame-cont-1k.json";
 import cont10kNoLock from "./fixtures/bench-frame-cont-10k-nolock.json";
 import cont50kAlias from "./fixtures/bench-frame-cont-50k-alias.json";
@@ -155,10 +155,12 @@ describe("sampling validity evidence channels", () => {
     const samples = cont1k.volts;
     const pulse = analyzePulses(samples, cont1k.sampleRateHz);
     const evidence = assessCaptureEvidence(samples, cont1k.sampleRateHz, pulse);
-    const compressed = compressFrameStates(evidence.frameStates.states, 96);
-    expect(compressed).toHaveLength(96);
-    expect(new Set(compressed).has("high-hold")).toBe(true);
-    expect(new Set(compressed).has("low-hold")).toBe(true);
+    const compressed = compressFrameStatePlanes(evidence.frameStates.states, 96);
+    expect(compressed.highHold).toHaveLength(96);
+    expect(compressed.highHold.some(Boolean)).toBe(true);
+    expect(compressed.lowHold.some(Boolean)).toBe(true);
+    expect(compressed.rising.some(Boolean)).toBe(true);
+    expect(compressed.falling.some(Boolean)).toBe(true);
   });
 });
 
