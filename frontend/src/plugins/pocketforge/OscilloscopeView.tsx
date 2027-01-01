@@ -169,7 +169,9 @@ export function OscilloscopeView({ isActive = false }: { bus?: PluginBus; isActi
   const blankPlot = running && (continuous || settings.crawlDurationMs > 0);
   const plotXs = blankPlot ? EMPTY : running ? displayXs : xs;
   const rawPlotYs = blankPlot ? EMPTY : running || toolsActive ? processed : values;
-  const plotYs = flatValues ?? rawPlotYs;
+  // Direct-draw playback owns the plot while blankPlot is true; React must not
+  // hand Waveform a non-empty y-series beside the deliberately empty x-series.
+  const plotYs = blankPlot ? EMPTY : flatValues ?? rawPlotYs;
 
   // Fixed Y window: ±(selected range), widened if the device auto-ranged higher.
   const metaRangeMax = meta && isVoltageMode(meta.mode) === isVoltage ? rangeTable.find((r) => r.value === meta.range)?.max : undefined;
