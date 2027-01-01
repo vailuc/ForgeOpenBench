@@ -145,7 +145,7 @@ export function inferDecoderDefaults(capture: LaCapture, skipAutoDetect = false)
 
   const uartCh = tx >= 0 ? tx : 0;
   const canCh = find(["can", "canrx", "can_rx", "rx"]);
-  const canDefaults = { ch: canCh >= 0 ? canCh : 0, baud: 500000 };
+  const canDefaults = { ch: canCh >= 0 ? canCh : 0, baud: canCh >= 0 ? estimateCanBaud(capture.samples, capture.sampleRate, canCh) : 500000 };
   const oneWireCh = find(["onewire", "1wire", "1w", "ow", "dq"]);
   const oneWireDefaults = { ch: oneWireCh >= 0 ? oneWireCh : 0 };
   const swdClk = find(["swclk", "swclktdi"]);
@@ -1696,6 +1696,17 @@ export function decodeSPI(
 
 const CAN_COMMON_BAUDS = [125000, 250000, 500000, 800000, 1000000];
 
+/** CAN CRC-15 over the destuffed bit stream, MSB-first; polynomial x^15+x^14+x^10+x^8+x^7+x^4+x^3+1. */
+function canCrc15(bits: ArrayLike<number>): number {
+  let crc = 0;
+  for (let i = 0; i < bits.length; i++) {
+    const top = ((crc >> 14) & 1) ^ (bits[i] & 1);
+    crc = (crc << 1) & 0x7fff;
+    if (top) crc ^= 0x4599;
+  }
+  return crc;
+}
+
 export function estimateCanBaud(samples: Uint8Array, sampleRate: number, ch: number): number {
   const widths: number[] = [];
   let last = 1;
@@ -1738,61 +1749,78 @@ export function decodeCAN(
     if (bit(i) === 1 && bit(i + 1) === 0) {
       const sof = i + 1;
       const sampleBit = (n: number) => bit(Math.round(sof + (n + 0.5) * spb));
-      const read = (n: number, len: number) => {
-        let v = 0;
-        for (let k = 0; k < len; k++) v = (v << 1) | sampleBit(n + k);
+
+      // CAN inserts a complement bit after five consecutive equal bits from
+      // SOF through the CRC sequence. The reader walks raw bit positions but
+      // returns the destuffed stream; once CRC is consumed, parsing switches
+      // back to raw bits for the delimiter/ACK/EOF tail.
+      let rawPos = 0;
+      let lastValue = -1;
+      let runLength = 0;
+      let stuffing = true;
+      let stuffError = false;
+      let crcActive = true;
+      let crc = 0;
+      const readBit = () => {
+        const v = sampleBit(rawPos++);
+        if (stuffing) {
+          if (v === lastValue) runLength++;
+          else { lastValue = v; runLength = 1; }
+          if (runLength === 5) {
+            const stuff = sampleBit(rawPos++);
+            if (stuff === v) stuffError = true;
+            lastValue = -1;
+            runLength = 0;
+          }
+        }
+        if (crcActive) {
+          const top = ((crc >> 14) & 1) ^ v;
+          crc = (crc << 1) & 0x7fff;
+          if (top) crc ^= 0x4599;
+        }
         return v;
       };
-      let n = 0; // after SOF
-      // SOF
-      const sofBit = sampleBit(0);
-      if (sofBit !== 0) { i++; continue; }
-      n = 1;
-      // Arbitration: 11-bit ID
-      const id = read(n, 11);
-      n += 11;
-      let rtr = sampleBit(n++) === 1;
-      const ide = sampleBit(n++);
-      sampleBit(n++); // r0
+      const read = (len: number) => {
+        let v = 0;
+        for (let k = 0; k < len; k++) v = (v << 1) | readBit();
+        return v;
+      };
+
+      if (readBit() !== 0) { i++; continue; } // SOF is dominant
+      const id = read(11);
+      const rtrOrSrr = readBit();
+      const ide = readBit();
       let extended = false;
       let extId = 0;
+      let rtr = false;
       if (ide === 1) {
-        // Extended frame: SRR + 18-bit extended ID + IDE + RTR + r1 + r0
+        // Extended frame: SRR + IDE precede the low 18 arbitration bits.
+        if (rtrOrSrr !== 1) { i++; continue; }
         extended = true;
-        const srr = sampleBit(n++);
-        extId = read(n, 18);
-        n += 18;
-        const ide2 = sampleBit(n++);
-        const rtr2 = sampleBit(n++);
-        if (srr !== 1 || ide2 !== 1) { i++; continue; }
-        rtr = rtr2 === 1;
-        sampleBit(n++); // r1
-        sampleBit(n++); // r0 extended
+        extId = read(18);
+        rtr = readBit() === 1;
+        readBit(); // r1
+        readBit(); // r0
+      } else {
+        rtr = rtrOrSrr === 1;
+        readBit(); // r0
       }
-      // Control: DLC (4 bits)
-      const dlc = read(n, 4);
-      n += 4;
-      const dataLen = Math.min(8, dlc);
-      // Data field
+      const dlc = read(4);
+      const dataLen = rtr ? 0 : Math.min(8, dlc);
       const data: number[] = [];
-      for (let b = 0; b < dataLen; b++) {
-        data.push(read(n, 8));
-        n += 8;
-      }
-      // CRC 15 bits (skip destuffing for this basic decoder)
-      read(n, 15);
-      n += 15;
-      // CRC delimiter
-      const crcDelimOk = sampleBit(n++) === 1;
-      // ACK slot
-      const ack = sampleBit(n++);
-      sampleBit(n++); // ack delimiter
-      // EOF: 7 recessive bits
+      for (let b = 0; b < dataLen; b++) data.push(read(8));
+      crcActive = false;
+      const crcReceived = read(15); // CRC sequence — the end of the bit-stuffed region
+      const crcOk = crc === crcReceived;
+      stuffing = false;
+      const crcDelimOk = readBit() === 1;
+      const ack = readBit();
+      readBit(); // ACK delimiter
       let eofOk = true;
-      for (let k = 0; k < 7; k++) if (sampleBit(n + k) !== 1) eofOk = false;
-      n += 7;
-      const endSample = Math.min(samples.length - 1, Math.round(sof + n * spb));
-      const error = ack !== 0 || !crcDelimOk || !eofOk;
+      for (let k = 0; k < 7; k++) if (readBit() !== 1) eofOk = false;
+
+      const endSample = Math.min(samples.length - 1, Math.round(sof + rawPos * spb));
+      const error = stuffError || !crcOk || ack !== 0 || !crcDelimOk || !eofOk;
       if (!error) {
         const bitSamples = Math.max(1, Math.round(spb));
         frames.push({
@@ -1919,31 +1947,57 @@ export function generateCanFrame(
   channel: number,
   id: number,
   data: number[],
-  rtr = false
+  rtr = false,
+  extended = false,
 ): Uint8Array {
   const spb = Math.max(1, Math.floor(sampleRate / baud));
-  const bits: number[] = [];
-  const pushBits = (v: number, len: number) => {
-    for (let i = len - 1; i >= 0; i--) bits.push((v >> i) & 1);
+  const unstuffed: number[] = [];
+  const pushRawBit = (v: number) => unstuffed.push(v);
+  const pushRawBits = (v: number, len: number) => {
+    for (let i = len - 1; i >= 0; i--) pushRawBit((v >> i) & 1);
   };
-  // SOF
-  bits.push(0);
-  // 11-bit ID
-  pushBits(id & 0x7FF, 11);
-  // RTR + IDE + r0
-  bits.push(rtr ? 1 : 0);
-  bits.push(0); // IDE
-  bits.push(0); // r0
-  // DLC
-  pushBits(Math.min(8, data.length), 4);
-  // Data
-  for (const b of data) pushBits(b, 8);
-  // CRC 15 bits (zeros for test)
-  pushBits(0, 15);
-  // CRC delimiter + ACK slot + ACK delimiter + EOF (7 recessive)
-  bits.push(1, 0, 1, 1, 1, 1, 1, 1, 1);
-  // IFS (3 recessive)
-  bits.push(1, 1, 1);
+
+  // SOF through the data field feeds the CRC; then the CRC itself joins the
+  // bit-stuffed region. Remote frames carry a DLC but no data bytes.
+  pushRawBit(0); // SOF
+  if (extended) {
+    pushRawBits((id >> 18) & 0x7FF, 11);
+    pushRawBit(1); // SRR
+    pushRawBit(1); // IDE
+    pushRawBits(id & 0x3FFFF, 18);
+    pushRawBit(rtr ? 1 : 0); // RTR
+    pushRawBit(0); // r1
+    pushRawBit(0); // r0
+  } else {
+    pushRawBits(id & 0x7FF, 11);
+    pushRawBit(rtr ? 1 : 0); // RTR
+    pushRawBit(0); // IDE
+    pushRawBit(0); // r0
+  }
+  pushRawBits(Math.min(8, data.length), 4);
+  if (!rtr) for (const b of data) pushRawBits(b, 8);
+  pushRawBits(canCrc15(unstuffed), 15);
+
+  const stuffed: number[] = [];
+  let lastValue = -1;
+  let runLength = 0;
+  for (const v of unstuffed) {
+    stuffed.push(v);
+    if (v === lastValue) runLength++;
+    else { lastValue = v; runLength = 1; }
+    if (runLength === 5) {
+      stuffed.push(1 - v);
+      lastValue = -1;
+      runLength = 0;
+    }
+  }
+
+  const bits = [...stuffed];
+  bits.push(1); // CRC delimiter
+  bits.push(0); // ACK slot
+  bits.push(1); // ACK delimiter
+  bits.push(1, 1, 1, 1, 1, 1, 1); // EOF
+  bits.push(1, 1, 1); // interframe space
 
   // Add leading and trailing idle recessive bits so the decoder can locate SOFs.
   const idleBits = 4;

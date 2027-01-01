@@ -3,6 +3,8 @@ import type { TraceSnapshot, MathState, HorizontalState, TriggerState, VerticalS
 import { fftMagnitude } from "./fftEngine";
 import { MAX_PHOSPHOR_TRACES } from "./canvasOverlays";
 import { triggerSamples } from "./coupling";
+import { DEFAULT_AVG_S, movingAverage } from "./movingAverage";
+import { applyVoltScales } from "./voltScales";
 
 export interface RenderCtx {
   plotRef: { current: uPlot | null };
@@ -56,6 +58,12 @@ function paddedRange(data: Float64Array): { min: number; max: number } {
   }
   const pad = Math.max((max - min) * 0.05, 0.001);
   return { min: min - pad, max: max + pad };
+}
+
+// Time the main plot shows while capturing: long windows are cut so that the trace reacts quickly.
+// Roll mode gets an even smaller window so it feels like a streaming scope.
+export function liveWindowMs(windowMs: number, rollMode: boolean): number {
+  return Math.min(windowMs, rollMode ? 50 : 200);
 }
 
 export function renderNow(
@@ -128,12 +136,18 @@ export function renderNow(
   // time mode
   const dt = 1 / (ctx.sampleRateRef.current || 4_000_000);
   const isPeak = ctx.horizontalRef.current.acquireMode === "peak";
+  const math = ctx.mathRef.current;
+  // Averaged before peak detect, which keeps only the extremes of each bin
+  let avg = math.enabled && math.op === "avg"
+    ? movingAverage(math.sourceA === "ch2" ? ch2 : ch1, (math.avgS ?? DEFAULT_AVG_S) / dt) : null;
   let r1 = ch1, r2 = ch2;
   if (isPeak && n > target) {
     // The buffer holds more than one window; show the latest one
     const first = Math.max(0, n - Math.ceil(ctx.windowMs / 1000 / dt));
     const step = Math.max(1, Math.floor((n - first) / target));
+    const full = avg;
     r1 = []; r2 = [];
+    if (full) avg = [];
     for (let i = first; i < n; i += step) {
       const end = Math.min(i + step, n);
       let min1 = ch1[i], max1 = ch1[i];
@@ -143,13 +157,14 @@ export function renderNow(
         if (ch2[j] < min2) min2 = ch2[j]; if (ch2[j] > max2) max2 = ch2[j];
       }
       r1.push(min1, max1); r2.push(min2, max2);
+      if (full && avg) avg.push(full[i], full[end - 1]);
     }
   }
   const rn = r1.length;
 
   const doMath = ctx.mathRef.current.enabled && ctx.mathRef.current.op !== "fft" && ctx.mathRef.current.op !== "xy";
-  const mathArr = new Array(rn).fill(0);
-  if (doMath) {
+  const mathArr = avg ?? new Array(rn).fill(0);
+  if (doMath && !avg) {
     const a = ctx.mathRef.current.sourceA === "ch2" ? r2 : r1;
     const b = ctx.mathRef.current.sourceB === "ch2" ? r2 : r1;
     for (let i = 0; i < rn; i++) {
@@ -170,12 +185,10 @@ export function renderNow(
   const sr = ctx.sampleRateRef.current || 4_000_000;
   const fullWindowSamples = Math.max(100, Math.ceil(ctx.windowMs / 1000 * sr));
   const rollMode = ctx.horizontalRef.current.rollMode;
-  // Live window: short slice for the main plot so the trace reacts quickly.
-  // Roll mode gets an even smaller window so it feels like a streaming scope.
-  const liveWindowMs = rollMode ? Math.min(ctx.windowMs, 50) : Math.min(ctx.windowMs, 200);
-  const liveWindowSamples = Math.max(100, Math.ceil(liveWindowMs / 1000 * sr));
+  const liveMs = liveWindowMs(ctx.windowMs, rollMode);
+  const liveWindowSamples = Math.max(100, Math.ceil(liveMs / 1000 * sr));
   if (liveWindowSamples < fullWindowSamples && Math.random() < 0.02) {
-    console.log(`[DSO] live window: ${liveWindowMs}ms / ${liveWindowSamples} samples, full: ${ctx.windowMs}ms / ${fullWindowSamples} samples, roll=${rollMode}`);
+    console.log(`[DSO] live window: ${liveMs}ms / ${liveWindowSamples} samples, full: ${ctx.windowMs}ms / ${fullWindowSamples} samples, roll=${rollMode}`);
   }
   const tIdx = rollMode ? -1 : findTriggerIndex(tSrc, ctx.triggerRef.current, ctx.sampleRateRef.current, liveWindowSamples);
   const alignTrigger = !rollMode && tIdx >= 0 && rn >= liveWindowSamples;
@@ -248,12 +261,6 @@ export function renderNow(
     ov.setData([xsOv, new Float64Array(r1.slice(fullStartIdx)), new Float64Array(r2.slice(fullStartIdx)), new Float64Array(mathArr.slice(fullStartIdx))]);
   }
   // Force scale during acquisition
-  const posOffset = (ctx.triggerRef.current.source === "ch2"
-    ? ctx.ch2VerticalRef.current.position * ctx.ch2VerticalRef.current.vDiv
-    : ctx.ch1VerticalRef.current.position * ctx.ch1VerticalRef.current.vDiv);
-  const yRange = ctx.ch1VerticalRef.current.vDiv * 10;
-  const yMin = -yRange / 2 + posOffset;
-  const yMax = yRange / 2 + posOffset;
   let dataMin: number;
   let dataMax: number;
   if (alignTrigger && triggerTime >= 0) {
@@ -267,7 +274,7 @@ export function renderNow(
   const range = dataMax - dataMin;
   const delay = (ctx.horizontalRef.current.position / 100) * range;
   plot.setScale('x', { min: dataMin + delay, max: dataMax + delay });
-  plot.setScale('y', { min: yMin, max: yMax });
+  applyVoltScales(plot, ctx.ch1VerticalRef.current, ctx.ch2VerticalRef.current, ctx.mathRef.current);
 
   // Render-rate diagnostics
   ctx.renderCountRef.current++;

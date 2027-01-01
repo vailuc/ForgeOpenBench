@@ -9,16 +9,22 @@ import { HorizontalPanel } from "./HorizontalPanel";
 import { TriggerPanel } from "./TriggerPanel";
 import { MathPanel } from "./MathPanel";
 import { MeasurementBar } from "./MeasurementBar";
+import { ScopeStatusBar } from "./ScopeStatusBar";
+import { createSeamDetector } from "./streamSeams";
+import { createTimeStream } from "./timeStream";
+import { bucketMinMax } from "./pixelBuckets";
+import { chunkStartIndex, indexToSeconds } from "./rollWindow";
 import { MeasurementsPanel } from "./MeasurementsPanel";
 import { CursorsPanel } from "./CursorsPanel";
 import type { Measurements, VerticalState, HorizontalState, TriggerState, MathState, MeasurementKey, TraceSnapshot, ScopePreset, Cursor } from "./scopeTypes";
 import { SAMPLE_RATES_DSO, VDIV_STEPS, SDIV_STEPS, MAX_RANGE_VPP, formatSDiv, vDivToVpp, inputRangeVpp, sDivToWindowMs } from "./scopeConstants";
 import { calcMeasurements, autoset } from "./waveformMath";
 import {
-  makeDrawTriggerLine, makeDrawPhosphor, makeDrawReference,
+  makeDrawTriggerLine, makeDrawGroundMarkers, makeDrawPhosphor, makeDrawReference,
   makeDrawCursors, makeDrawZoomBox, makeDrawFftPeaks, xyPaths,
 } from "./canvasOverlays";
-import { renderNow } from "./renderEngine";
+import { liveWindowMs, renderNow } from "./renderEngine";
+import { applyVoltScales, axisChannel, channelRange, setVerticalView, triggerScale, voltScales } from "./voltScales";
 import { handleAcquireMode, MAX_SCOPE_SAMPLES } from "./acquireModes";
 import { timeAxisValues, freqAxisValues, makeVoltAxisValues } from "./axisFormatters";
 import { DcTracker, triggerSamples } from "./coupling";
@@ -228,19 +234,17 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
 
   // Derived values for backend
   const vpp = vDivToVpp(ch1Vertical.vDiv);
-  // Both channels are drawn on CH1's V/div, offset by the trigger source's position
-  const yOffset = trigger.source === "ch2"
-    ? ch2Vertical.position * ch2Vertical.vDiv
-    : ch1Vertical.position * ch1Vertical.vDiv;
-  const yMin = yOffset - ch1Vertical.vDiv * 5;
-  const yMax = yOffset + ch1Vertical.vDiv * 5;
+  const axis = axisChannel(ch1Vertical, ch2Vertical);
+  const axisVpp = vDivToVpp((axis === "ch2" ? ch2Vertical : ch1Vertical).vDiv);
+  const shown1 = channelRange(ch1Vertical);
+  const shown2 = channelRange(ch2Vertical);
   // Use the widest range where V/div does not limit what is shown (FFT and XY scale
   // themselves), while AutoSet measures, and for AC coupling: it is done in software, so the
   // DC it hides still reaches the ADC. None of them should work on a clipped signal.
   const [autoRanging, setAutoRanging] = useState(false);
   const widestRange = autoRanging || viewMode !== "time";
-  const range1 = widestRange || ch1Vertical.coupling === "ac" ? MAX_RANGE_VPP : inputRangeVpp(yMin, yMax, ch1Vertical.probe);
-  const range2 = widestRange || ch2Vertical.coupling === "ac" ? MAX_RANGE_VPP : inputRangeVpp(yMin, yMax, ch2Vertical.probe);
+  const range1 = widestRange || ch1Vertical.coupling === "ac" ? MAX_RANGE_VPP : inputRangeVpp(shown1.min, shown1.max, ch1Vertical.probe);
+  const range2 = widestRange || ch2Vertical.coupling === "ac" ? MAX_RANGE_VPP : inputRangeVpp(shown2.min, shown2.max, ch2Vertical.probe);
   const wantedRangeRef = useRef({ ch1: range1, ch2: range2 });
   wantedRangeRef.current = { ch1: range1, ch2: range2 };
   // Ranges the hardware was last configured with; samples are scaled by these
@@ -368,6 +372,13 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
     const drawTriggerLine = makeDrawTriggerLine({
       getLevel: () => triggerRef.current.level,
       viewMode: mode,
+      getScale: () => triggerScale(triggerRef.current.source),
+    });
+    const drawGroundMarkers = makeDrawGroundMarkers({
+      getMarkers: () => [
+        ...(ch1VerticalRef.current.enabled ? [{ label: "1", color: "#F59E0B", scale: "y" }] : []),
+        ...(ch2VerticalRef.current.enabled ? [{ label: "2", color: "#60A5FA", scale: "y2" }] : []),
+      ],
     });
     const drawPhosphor = makeDrawPhosphor({
       tracesRef: phosphorTraces,
@@ -426,30 +437,24 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
         scales: { x: { time: false } },
         axes: [
           { stroke: "#666688", grid: { stroke: "#1A1A2E" }, values: timeAxisValues },
-          { stroke: "#666688", grid: { stroke: "#1A1A2E" }, label: vpp < 2 ? "mV" : "V", values: voltAxisValues },
+          { stroke: "#666688", grid: { stroke: "#1A1A2E" }, label: `${axis.toUpperCase()} ${axisVpp < 2 ? "mV" : "V"}`, values: makeVoltAxisValues(axisVpp) },
         ],
         series: [
           {},
           { stroke: "#F59E0B", width: 1.5, label: "CH1", show: ch1Vertical.enabled },
-          { stroke: "#60A5FA", width: 1.5, label: "CH2", show: ch2Vertical.enabled },
-          { stroke: "#4ADE80", width: 1.5, label: "MATH", show: math.enabled },
+          { stroke: "#60A5FA", width: 1.5, label: "CH2", show: ch2Vertical.enabled, scale: "y2" },
+          { stroke: "#4ADE80", width: 1.5, label: "MATH", show: math.enabled, scale: "ym" },
         ],
         cursor: { show: true, drag: { x: false, y: false } },
-        hooks: { drawClear: [drawReference, drawPhosphor], draw: [drawTriggerLine, drawCursors] },
+        hooks: { drawClear: [drawReference, drawPhosphor], draw: [drawTriggerLine, drawGroundMarkers, drawCursors] },
       };
     }
     plotRef.current = new uPlot(opts, [[], [], [], []], container);
     if (mode === "time") {
-      const posOffset = (triggerRef.current.source === "ch2"
-        ? ch2Vertical.position * ch2Vertical.vDiv
-        : ch1Vertical.position * ch1Vertical.vDiv);
-      const yRange = ch1Vertical.vDiv * 10;
-      const yMin = -yRange / 2 + posOffset;
-      const yMax = yRange / 2 + posOffset;
       const initXMax = windowMs / 1000;
       const initDelay = (horizontal.position / 100) * initXMax;
       plotRef.current.setScale('x', { min: initDelay, max: initXMax + initDelay });
-      plotRef.current.setScale('y', { min: yMin, max: yMax });
+      applyVoltScales(plotRef.current, ch1Vertical, ch2Vertical, math);
 
       // Overview plot
       if (overviewContainer) {
@@ -476,7 +481,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
         overviewPlotRef.current = new uPlot(oOpts, [[], [], [], []], overviewContainer);
       }
     }
-  }, [vpp, ch1Vertical.vDiv, ch2Vertical.vDiv, ch1Vertical.enabled, ch2Vertical.enabled, math.enabled, ch1Vertical.position, ch2Vertical.position, horizontal.position, horizontal.sDiv, viewMode]);
+  }, [vpp, ch1Vertical.vDiv, ch2Vertical.vDiv, ch1Vertical.enabled, ch2Vertical.enabled, math.enabled, ch1Vertical.position, ch2Vertical.position, math.sourceA, horizontal.position, horizontal.sDiv, viewMode]);
 
   useEffect(() => {
     const div = plotDivRef.current;
@@ -495,7 +500,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
     const getTriggerLineY = (): number | null => {
       const plot = plotRef.current;
       if (!plot || viewMode !== "time") return null;
-      const y = plot.valToPos(triggerRef.current.level, "y");
+      const y = plot.valToPos(triggerRef.current.level, triggerScale(triggerRef.current.source));
       if (y == null) return null;
       return y;
     };
@@ -582,13 +587,9 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
         const plot = plotRef.current;
         if (!plot) return;
         const { my } = mouseIn(plot, e);
-        const newLevel = plot.posToVal(my, "y");
-        const posOff = (triggerRef.current.source === "ch2"
-          ? ch2VerticalRef.current.position * ch2VerticalRef.current.vDiv
-          : ch1VerticalRef.current.position * ch1VerticalRef.current.vDiv);
-        const yRange = ch1VerticalRef.current.vDiv * 10;
-        const vmin = -yRange / 2 + posOff;
-        const vmax = yRange / 2 + posOff;
+        const scale = triggerScale(triggerRef.current.source);
+        const newLevel = plot.posToVal(my, scale);
+        const { min: vmin, max: vmax } = voltScales(ch1VerticalRef.current, ch2VerticalRef.current, mathRef.current)[scale];
         const clamped = Math.max(vmin, Math.min(vmax, newLevel));
         setTrigger(prev => ({ ...prev, level: clamped }));
         return;
@@ -630,7 +631,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
       const xShift = (dx / pw) * (panStartXMax - panStartXMin);
       const yShift = (dy / ph) * (panStartYMax - panStartYMin);
       plot.setScale('x', { min: panStartXMin - xShift, max: panStartXMax - xShift });
-      plot.setScale('y', { min: panStartYMin + yShift, max: panStartYMax + yShift });
+      setVerticalView(plot, panStartYMin + yShift, panStartYMax + yShift);
     };
     const onMouseUp = () => {
       isDraggingTriggerRef.current = false;
@@ -669,7 +670,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
       const nyMin = yMin + (yMax - yMin) * (1 - fy) - yRange * (1 - fy);
       const nyMax = nyMin + yRange;
       plot.setScale('x', { min: nxMin, max: nxMax });
-      plot.setScale('y', { min: nyMin, max: nyMax });
+      setVerticalView(plot, nyMin, nyMax);
     };
 
     div.addEventListener('mousedown', onMouseDown);
@@ -729,6 +730,28 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
 
   // Data push handler
   const chunkTimes = useRef<number[]>([]);
+  // Validity layer: capture-stream seam detection (issue #42 item 3)
+  const seamDetRef = useRef(createSeamDetector());
+  const seamCountRef = useRef(0);
+  const [seams, setSeams] = useState(0);
+  // Adaptive cheap-drop: when per-chunk processing cost approaches the arrival
+  // interval, whole chunks are skipped before the expensive per-sample loop.
+  // Skipped chunks register as seams through the capture timestamps — the chip
+  // confesses what freshness cost. Self-regulating both directions.
+  // True time-driven roll: time-indexed streams (NaN holes render as gaps).
+  // 2M samples per channel — covers the visible window at any decimated rate.
+  const rollStream1Ref = useRef(createTimeStream(2_000_000));
+  const rollStream2Ref = useRef(createTimeStream(2_000_000));
+  // Rate of the samples in the buffers. The bridge decimates, so it can be lower than sampleRate.
+  const lastChunkRateRef = useRef(0);
+  const bufferRate = () => lastChunkRateRef.current || sampleRateRef.current;
+  const rollThrottleRef = useRef(0);
+  const dropStrideRef = useRef(1);
+  const dropPhaseRef = useRef(0);
+  const lastArrivalRef = useRef(0);
+  const procCostRef = useRef(0);
+  const arrivalIvRef = useRef(0);
+  const adaptTRef = useRef(0);
   const renderCount = useRef(0);
   const renderRateT0 = useRef(0);
   const totalBytes = useRef(0);
@@ -741,7 +764,80 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
   };
   const triggerSource = (onCh2: boolean, rate: number) => triggerSamples((onCh2 ? ch2Buf : ch1Buf).current,
     triggerRef.current.coupling, rate, triggerDc(), (onCh2 ? ch2VerticalRef : ch1VerticalRef).current.vDiv);
+  // ── True time-driven roll render ─────────────────────────────────────
+  // The window is pinned to the stream head: live edge always at the right.
+  // X is seconds at the effective rate; holes in the streams are NaN and
+  // break the trace exactly where time passed without data. Envelope shape:
+  // each pixel column contributes its min/max interleaved — the scope-band
+  // look — so a narrow spike survives any window compression.
+  const renderRoll = useCallback(() => {
+    const plot = plotRef.current;
+    if (!plot) return;
+    const rate = lastChunkRateRef.current || sampleRateRef.current || 1_000_000;
+    const head = rollStream1Ref.current.head();
+    if (head === 0) return;
+
+    const windowMs = sDivToWindowMs(horizontalRef.current.sDiv);
+    const windowSamples = Math.max(100, Math.round((windowMs / 1000) * rate));
+    const from = Math.max(0, head - windowSamples);
+    const to = head;
+
+    const columns = Math.max(200, (plot.width ?? 800) * 2);
+    const ys1 = rollStream1Ref.current.extract(from, to);
+    const ys2 = rollStream2Ref.current.extract(from, to);
+    const b1 = bucketMinMax(ys1, columns);
+    const b2 = bucketMinMax(ys2, columns);
+
+    // Interleave each column's max,min at duplicated x: vertical envelope
+    // segments with micro-connectors, holes as NaN pairs breaking the line.
+    const n = columns * 2;
+    const xs = new Float64Array(n);
+    const ch1 = new Float64Array(n);
+    const ch2 = new Float64Array(n);
+    const span = to - from;
+    for (let c = 0; c < columns; c++) {
+      const x = indexToSeconds(from + ((c + 0.5) * span) / columns, rate);
+      const j = c * 2;
+      xs[j] = x;
+      xs[j + 1] = x;
+      ch1[j] = b1.maxs[c];
+      ch1[j + 1] = b1.mins[c];
+      ch2[j] = b2.maxs[c];
+      ch2[j + 1] = b2.mins[c];
+    }
+    const empty = new Float64Array(n);
+    plot.batch(() => {
+      plot.setData([xs, ch1, ch2, empty] as never);
+      plot.setScale("x", {
+        min: indexToSeconds(from, rate),
+        max: indexToSeconds(to, rate),
+      });
+      applyVoltScales(plot, ch1VerticalRef.current, ch2VerticalRef.current, mathRef.current);
+    });
+  }, []);
+
   const pushData = useCallback((chunk: UsbDataChunk) => {
+    // A gap in capture-time spacing is time the trace does not contain.
+    // The display stays fresh (bridge drops superseded frames); the seams
+    // where that happened are counted and confessed, never silently absorbed.
+    if (chunk.captureTsUs !== undefined && seamDetRef.current.push(chunk.captureTsUs, chunk.rate)) {
+      seamCountRef.current += 1;
+      setSeams(seamCountRef.current);
+    }
+    // Cheap-drop gate: skipping is near-free (no per-sample work), and the gap
+    // is already confessed above through the capture timestamps.
+    const arrivalNow = performance.now();
+    if (lastArrivalRef.current > 0) {
+      const iv = arrivalNow - lastArrivalRef.current;
+      arrivalIvRef.current = arrivalIvRef.current === 0 ? iv : arrivalIvRef.current * 0.8 + iv * 0.2;
+    }
+    lastArrivalRef.current = arrivalNow;
+    // never in single mode: a one-shot capture is finite and must be complete
+    if (dropStrideRef.current > 1 && acquireModeRef.current !== "single-armed" && acquireModeRef.current !== "single-held") {
+      dropPhaseRef.current = (dropPhaseRef.current + 1) % dropStrideRef.current;
+      if (dropPhaseRef.current !== 0) return;
+    }
+    const chunkCostT0 = performance.now();
     const bytes = chunk.data ?? Uint8Array.from(atob(chunk.b64), c => c.charCodeAt(0));
     const gain1 = activeRangeRef.current.ch1 / 256;
     const gain2 = activeRangeRef.current.ch2 / 256;
@@ -775,6 +871,15 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
     for (const v of new1) ch1Buf.current.push(v);
     for (const v of new2) ch2Buf.current.push(v);
 
+    // Feed the time-indexed roll streams. Capture timestamps place every sample
+    // at its absolute index; gaps in coverage stay holes forever.
+    lastChunkRateRef.current = chunk.rate;
+    const startIdx = chunk.captureTsUs !== undefined
+      ? chunkStartIndex(chunk.captureTsUs, new1.length, chunk.rate)
+      : rollStream1Ref.current.head();
+    rollStream1Ref.current.append(startIdx, new1);
+    rollStream2Ref.current.append(startIdx, new2);
+
     // Trim filter rings alongside buffers
     if (filtRing1.current.length > ch1Buf.current.length) {
       filtRing1.current = filtRing1.current.slice(-ch1Buf.current.length);
@@ -805,6 +910,15 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
     const mode = acquireModeRef.current;
     const nowPerf = performance.now();
     if (mode === "stopped" || mode === "single-held") return;
+    if (mode === "rolling") {
+      // The true time-driven roll: repaint the window pinned to NOW, never
+      // re-aligned to triggers. What the eye sees is time, not trigger luck.
+      if (nowPerf - rollThrottleRef.current > 33) {
+        rollThrottleRef.current = nowPerf;
+        renderRoll();
+      }
+      return;
+    }
     chunkTimes.current.push(chunkT0);
     if (chunkTimes.current.length > 20) chunkTimes.current.shift();
 
@@ -820,12 +934,28 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
       dataAgeT0.current = performance.now();
     }
 
+    // Adapt the drop stride twice a second: cost rising toward the arrival
+    // interval means the browser is the bottleneck — shed whole chunks rather
+    // than let the event queue (and the lie) grow without bound.
+    const cost = performance.now() - chunkCostT0;
+    procCostRef.current = procCostRef.current === 0 ? cost : procCostRef.current * 0.8 + cost * 0.2;
+    if (arrivalNow - adaptTRef.current > 500) {
+      adaptTRef.current = arrivalNow;
+      const iv = arrivalIvRef.current;
+      const load = iv > 0 ? procCostRef.current / iv : 0;
+      if (load > 0.7 && dropStrideRef.current < 8) {
+        dropStrideRef.current += 1;
+      } else if (load < 0.4 && dropStrideRef.current > 1) {
+        dropStrideRef.current -= 1;
+      }
+    }
+
     // Trigger detection helper — returns crossing index or -1
     const renderCtx = {
       plotRef, overviewPlotRef,
       // The running capture keeps the handler it started with, so read the current mode
       viewMode: viewModeOf(mathRef.current),
-      sampleRateRef, mathRef, phosphorEnabledRef,
+      sampleRateRef: lastChunkRateRef, mathRef, phosphorEnabledRef,
       horizontalRef, triggerRef,
       ch1VerticalRef, ch2VerticalRef, windowMs, triggerDc: triggerDc(),
       phosphorTracesRef: phosphorTraces, plotThrottleRef, forceTriggerRef,
@@ -844,7 +974,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
       windowMs,
       triggerRef,
       horizontalRef,
-      sampleRateRef,
+      sampleRateRef: lastChunkRateRef,
       plotThrottleRef,
       triggerArmedRef,
       lastTriggerAtRef,
@@ -885,6 +1015,11 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
     ch2Buf.current = [];
     mathBuf.current = [];
     phosphorTraces.current = [];
+    seamDetRef.current.reset();
+    seamCountRef.current = 0;
+    setSeams(0);
+    rollStream1Ref.current.reset();
+    rollStream2Ref.current.reset();
     filtRing1.current = [];
     filtRing2.current = [];
     dc1.current = new DcTracker();
@@ -990,7 +1125,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
   };
   // Wait until the capture runs on the wanted ranges and one screen of samples is in (at most 3 s)
   const waitForScreen = async (onRange: () => boolean) => {
-    const screenful = () => Math.min(Math.ceil(sDivToWindowMs(horizontalRef.current.sDiv) / 1000 * sampleRateRef.current), 200_000);
+    const screenful = () => Math.min(Math.ceil(sDivToWindowMs(horizontalRef.current.sDiv) / 1000 * bufferRate()), 200_000);
     const deadline = performance.now() + 3000;
     do {
       await new Promise(resolve => setTimeout(resolve, 20));
@@ -1031,7 +1166,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
     await captureOnWidestRange();
     const measuredOn = activeRangeRef.current;
     setAutoRanging(false);
-    const result = autoset(ch1Buf.current, ch2Buf.current, sampleRate, VDIV_STEPS, SDIV_STEPS);
+    const result = autoset(ch1Buf.current, ch2Buf.current, bufferRate(), VDIV_STEPS, SDIV_STEPS);
     if (result) {
       autoSettingRef.current = true;
       // eslint-disable-next-line no-console
@@ -1103,7 +1238,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
     forceTriggerRef.current?.();
   };
   const handleSetTrigger50Percent = () => {
-    const buf = triggerSource(ch1Buf.current.length <= 10, sampleRate);
+    const buf = triggerSource(ch1Buf.current.length <= 10, bufferRate());
     if (buf.length < 10) return;
     let min = buf[0], max = buf[0];
     for (const v of buf) {
@@ -1247,6 +1382,9 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
 
   const rateLabel = SAMPLE_RATES_DSO.find(r => r.hz === sampleRate)?.label ?? `${sampleRate / 1e6}MS/s`;
 
+  // Horizontal position as the plot applies it; the roll view ignores it
+  const delayS = horizontal.rollMode ? 0 : (horizontal.position / 100) * liveWindowMs(windowMs, false) / 1000;
+
   return (
     <div className="flex flex-col h-full bg-fob-surface text-fob-text font-mono text-xs select-none">
       {/* Acquire Toolbar */}
@@ -1291,6 +1429,15 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
           {viewMode === "time" && (
             <div ref={overviewDivRef} className="h-20 rounded border border-fob-border overflow-hidden bg-fob-surface shrink-0 min-w-0" />
           )}
+          <ScopeStatusBar
+            ch1={ch1Vertical}
+            ch2={ch2Vertical}
+            sDiv={horizontal.sDiv}
+            delayS={delayS}
+            sampleRateLabel={rateLabel}
+            trigger={trigger}
+            running={acquireMode !== "stopped" && acquireMode !== "single-held"}
+          />
         </div>
 
         {/* Right Control Panel */}
@@ -1386,6 +1533,7 @@ export function WaveformDsoView({ transport, isActive, connected, resetting }: P
         ch2={ch2Meas}
         ch1Keys={ch1MeasKeys}
         ch2Keys={ch2MeasKeys}
+        seams={seams}
       />
     </div>
   );

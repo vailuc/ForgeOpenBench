@@ -627,6 +627,32 @@ describe("decodeCAN", () => {
     expect(frames).toHaveLength(2);
     expect(frames.map(f => f.id)).toEqual([0x100, 0x101]);
   });
+
+  it("decodes an extended 29-bit frame in the correct arbitration order", () => {
+    const id = 0x1234567;
+    const samples = generateCanFrame(1_000_000, 500_000, 0, id, [0xAA, 0x55], false, true);
+    const frames = decodeCAN(samples, 1_000_000, 0, 500_000);
+    expect(frames).toHaveLength(1);
+    expect(frames[0].id).toBe(id);
+    expect(frames[0].extended).toBe(true);
+    expect(frames[0].data).toEqual([0xAA, 0x55]);
+  });
+
+  it("remote frames carry DLC but no data field", () => {
+    const samples = generateCanFrame(1_000_000, 500_000, 0, 0x123, [0x00], true);
+    const frames = decodeCAN(samples, 1_000_000, 0, 500_000);
+    expect(frames).toHaveLength(1);
+    expect(frames[0].rtr).toBe(true);
+    expect(frames[0].dlc).toBe(1);
+    expect(frames[0].data).toEqual([]);
+  });
+
+  it("destuffs long dominant and recessive runs in the data field", () => {
+    const samples = generateCanFrame(1_000_000, 500_000, 0, 0x123, [0x00, 0x00, 0xFF, 0xFF]);
+    const frames = decodeCAN(samples, 1_000_000, 0, 500_000);
+    expect(frames).toHaveLength(1);
+    expect(frames[0].data).toEqual([0x00, 0x00, 0xFF, 0xFF]);
+  });
 });
 
 // ---------------------------------------------------------------------------

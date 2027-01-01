@@ -5,6 +5,8 @@ interface Props {
   ch2: Measurements;
   ch1Keys: MeasurementKey[];
   ch2Keys: MeasurementKey[];
+  /** Capture-stream seams confessed so far this run; absent or 0 = silent. */
+  seams?: number;
 }
 
 function F(n: number): string {
@@ -64,11 +66,19 @@ function ChannelReadout({ label, color, measurements, keys }: {
   );
 }
 
-export function MeasurementBar({ ch1, ch2, ch1Keys, ch2Keys }: Props) {
+export function MeasurementBar({ ch1, ch2, ch1Keys, ch2Keys, seams }: Props) {
   return (
     <div className="flex items-center gap-4 text-[11px] font-mono text-fob-text-dim border-t border-fob-border pt-1 pb-1 px-2 shrink-0 overflow-hidden select-none">
       <ChannelReadout label="CH1" color="orange" measurements={ch1} keys={ch1Keys} />
       <ChannelReadout label="CH2" color="blue" measurements={ch2} keys={ch2Keys} />
+      {seams !== undefined && seams > 0 && (
+        <span
+          className="ml-auto text-[10px] font-mono px-1.5 py-0.5 rounded border border-amber-500/60 text-amber-400 shrink-0"
+          title="The display drops superseded frames to stay fresh. Each gap is a stretch of time the trace does not contain — measurements near a seam cross time that never flowed."
+        >
+          {seams} capture gap{seams === 1 ? "" : "s"} — time seams
+        </span>
+      )}
     </div>
   );
 }

@@ -30,6 +30,7 @@ export interface UsbDataChunk {
   samples: number;
   b64: string;
   data?: Uint8Array; // raw binary from Rust native capture (no base64)
+  captureTsUs?: number; // capture-process timestamp µs — seam detection, not display time
 }
 
 export type UsbDataHandler = (chunk: UsbDataChunk) => void;

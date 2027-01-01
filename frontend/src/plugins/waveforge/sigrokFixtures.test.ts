@@ -3,7 +3,7 @@ import { readFile } from "fs/promises";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 import { parseSigrokSr } from "./sigrokSrParser";
-import { decodeUartChunk, decodeI2C, decodeSPI, decodeSWD, decodeJTAG, decodeModbus, decodeOneWire, decodeLIN, inferDecoderDefaults, autoDetectLaProtocol } from "./laDecoders";
+import { decodeUartChunk, decodeI2C, decodeSPI, decodeSWD, decodeJTAG, decodeModbus, decodeOneWire, decodeLIN, decodeCAN, inferDecoderDefaults, autoDetectLaProtocol } from "./laDecoders";
 
 const FIXTURE_DIR = join(dirname(fileURLToPath(import.meta.url)), "test-fixtures", "sigrok");
 
@@ -128,17 +128,22 @@ describe("sigrok-dumps fixtures", () => {
     const cfg = inferDecoderDefaults(cap);
     expect(cfg.tab).toBe("can");
     expect(cfg.can.ch).toBe(2);
+    expect(cfg.can.baud).toBe(125_000);
 
-    // The CAN decoder lacks bit destuffing, so it cannot fully decode real
-    // captures. Verify the channel has signal activity.
-    let transitions = 0;
-    let last = -1;
-    for (let s = 0; s < cap.samples.length; s++) {
-      const v = (cap.samples[s] >> 2) & 1;
-      if (last >= 0 && v !== last) transitions++;
-      last = v;
+    const frames = decodeCAN(cap.samples, cap.sampleRate, cfg.can.ch, cfg.can.baud);
+    expect(frames.length).toBe(3);
+    for (const frame of frames) {
+      expect(frame.error).toBe(false);
+      expect(frame.extended).toBe(false);
+      expect(frame.id).toBe(0x222);
+      expect(frame.dlc).toBe(5);
+      expect(frame.data).toEqual([0x00, 0x11, 0x22, 0x33, 0x44]);
     }
-    expect(transitions).toBeGreaterThan(0);
+
+    const detected = autoDetectLaProtocol(cap);
+    expect(detected.tab).toBe("can");
+    expect(detected.can?.ch).toBe(2);
+    expect(detected.can?.baud).toBe(125_000);
   });
 
   it("auto-detects and decodes real 1-Wire sigrok-dumps fixture", async () => {
